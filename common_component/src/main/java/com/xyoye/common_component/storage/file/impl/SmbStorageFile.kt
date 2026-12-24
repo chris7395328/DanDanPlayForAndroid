@@ -14,7 +14,8 @@ class SmbStorageFile(
     private val shareName: String?,
     private val filePath: String,
     private val fileLength: Long = 0L,
-    private val isDirectory: Boolean = true
+    private val isDirectory: Boolean = true,
+    private val lastModified: Long = 0L
 ) : AbstractStorageFile(storage) {
     override fun getRealFile(): Any {
         return Any()
@@ -47,9 +48,13 @@ class SmbStorageFile(
         return fileLength
     }
 
+    override fun fileModifiedTime(): Long {
+        return lastModified
+    }
+
     override fun clone(): StorageFile {
         return SmbStorageFile(
-            storage as SmbStorage, shareName, filePath, fileLength, isDirectory
+            storage as SmbStorage, shareName, filePath, fileLength, isDirectory, lastModified
         ).also {
             it.playHistory = playHistory
         }

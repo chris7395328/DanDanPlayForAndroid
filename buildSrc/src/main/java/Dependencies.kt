@@ -113,4 +113,8 @@ object Dependencies {
     object VLC {
         const val vlc = "org.videolan.android:libvlc-all:4.0.0-eap9"
     }
+
+    object MPV {
+        const val libmpv = "dev.jdtech.mpv:libmpv:1.1.0"
+    }
 }

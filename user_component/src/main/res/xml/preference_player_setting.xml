@@ -37,6 +37,22 @@
         android:summary="更改VLC输出音频的方式"
         android:title="音频输出"
         app:icon="@drawable/ic_player_setting_opensl" />
+    <ListPreference
+        android:key="mpv_hwdec"
+        android:title="硬件解码"
+        app:icon="@drawable/ic_player_setting_codec" />
+    <ListPreference
+        android:key="mpv_vo"
+        android:title="视频渲染器"
+        app:icon="@drawable/ic_player_setting_pixel" />
+    <ListPreference
+        android:key="mpv_audio_output"
+        android:title="音频输出"
+        app:icon="@drawable/ic_player_setting_opensl" />
+    <ListPreference
+        android:key="mpv_ass_override"
+        android:title="ASS字幕样式覆盖"
+        app:icon="@drawable/ic_player_setting_video" />
     <SwitchPreference
         android:key="surface_renders"
         android:summary="使用后视频渲染性能更高"

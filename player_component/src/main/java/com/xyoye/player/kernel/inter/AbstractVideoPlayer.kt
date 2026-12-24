@@ -107,6 +107,12 @@ abstract class AbstractVideoPlayer : InterVideoTrack {
      */
     abstract fun setSubtitleOffset(offsetMs: Long)
 
+    /**
+     * 更新字幕样式（由内核自行渲染字幕的播放器按需实现）
+     */
+    open fun updateSubtitleStyle() {
+    }
+
     /*------------播放器状态-------------------*/
 
     /**

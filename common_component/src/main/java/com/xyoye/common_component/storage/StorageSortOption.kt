@@ -4,7 +4,9 @@ import com.xyoye.common_component.config.AppConfig
 import com.xyoye.common_component.storage.file.StorageFile
 import com.xyoye.common_component.utils.comparator.FileNameComparator
 import com.xyoye.common_component.utils.comparator.FileSizeComparator
+import com.xyoye.common_component.utils.comparator.FileTimeComparator
 import com.xyoye.data_component.enums.StorageSort
+import java.util.Date
 
 /**
  * Created by xyoye on 2023/3/31.
@@ -44,20 +46,28 @@ object StorageSortOption {
         val asc = isAsc()
         val directoryFirst = isDirectoryFirst()
 
-        return if (sort == StorageSort.NAME) {
-            FileNameComparator(
+        return when (sort) {
+            StorageSort.NAME -> FileNameComparator(
                 getName = { it.fileName() },
                 isDirectory = { it.isDirectory() },
                 asc,
                 directoryFirst
             )
-        } else {
-            FileSizeComparator(
+
+            StorageSort.SIZE -> FileSizeComparator(
                 getName = { it.fileName() },
                 getSize = { it.fileLength() },
                 isDirectory = { it.isDirectory() },
                 asc,
                 directoryFirst
+            )
+
+            StorageSort.MODIFIED_TIME -> FileTimeComparator(
+                getName = { it.fileName() },
+                getTime = { Date(it.fileModifiedTime()) },
+                isDirectory = { it.isDirectory() },
+                asc = asc,
+                directoryFirst = directoryFirst
             )
         }
     }

@@ -9,6 +9,7 @@ import com.xyoye.common_component.utils.getDirPath
 import com.xyoye.common_component.utils.getFileName
 import com.xyoye.data_component.bean.FolderBean
 import com.xyoye.data_component.entity.VideoEntity
+import java.io.File
 
 /**
  * Created by xyoye on 2023/3/22
@@ -18,6 +19,15 @@ class VideoStorageFile(
     storage: VideoStorage,
     private val entity: Any
 ) : AbstractStorageFile(storage) {
+
+    private val mModifiedTime: Long by lazy {
+        when (entity) {
+            is VideoEntity -> File(entity.filePath).lastModified()
+            is FolderBean -> File(entity.folderPath).lastModified()
+            else -> 0L
+        }
+    }
+
     override fun getRealFile(): Any {
         return entity
     }
@@ -100,6 +110,10 @@ class VideoStorageFile(
             return entity.fileLength
         }
         return 0
+    }
+
+    override fun fileModifiedTime(): Long {
+        return mModifiedTime
     }
 
     override fun childFileCount(): Int {

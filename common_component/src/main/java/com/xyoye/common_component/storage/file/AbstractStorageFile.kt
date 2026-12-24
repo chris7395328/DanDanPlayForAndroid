@@ -81,5 +81,9 @@ abstract class AbstractStorageFile(
         return 0
     }
 
+    override fun fileModifiedTime(): Long {
+        return 0L
+    }
+
     abstract fun getRealFile(): Any
 }

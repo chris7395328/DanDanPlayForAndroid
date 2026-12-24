@@ -2,6 +2,7 @@ package com.xyoye.common_component.extension
 
 import com.hierynomus.msdtyp.AccessMask
 import com.hierynomus.msfscc.FileAttributes
+import com.hierynomus.msfscc.fileinformation.FileBasicInformation
 import com.hierynomus.msfscc.fileinformation.FileStandardInformation
 import com.hierynomus.mssmb2.SMB2CreateDisposition
 import com.hierynomus.mssmb2.SMB2CreateOptions
@@ -51,4 +52,8 @@ fun DiskShare.open(path: String): DiskEntry {
 
 fun DiskEntry.standardFileInfo(): FileStandardInformation {
     return getFileInformation(FileStandardInformation::class.java)
+}
+
+fun DiskEntry.basicFileInfo(): FileBasicInformation {
+    return getFileInformation(FileBasicInformation::class.java)
 }

@@ -48,6 +48,10 @@ class FtpStorageFile(
         return ftpFile.size
     }
 
+    override fun fileModifiedTime(): Long {
+        return ftpFile.timestamp?.timeInMillis ?: 0L
+    }
+
     override fun clone(): StorageFile {
         return FtpStorageFile(
             storage as FtpStorage, parentPath, ftpFile

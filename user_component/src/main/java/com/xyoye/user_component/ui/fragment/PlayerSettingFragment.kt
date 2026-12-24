@@ -52,6 +52,29 @@ class PlayerSettingFragment : PreferenceFragmentCompat() {
             Pair("OpenSL ES", VLCAudioOutput.OPEN_SL_ES.value),
         )
 
+        val mpvHwDecData = mapOf(
+            Pair("自动硬解（优先零拷贝）", MpvHwDec.AUTO_COPY.value),
+            Pair("硬解拷贝（兼容模式）", MpvHwDec.MEDIACODEC_COPY.value),
+            Pair("软解", MpvHwDec.SOFTWARE.value)
+        )
+
+        val mpvVoData = mapOf(
+            Pair("gpu（高性能推荐）", MpvVideoOutput.GPU.value),
+            Pair("gpu-next（libplacebo/HDR增强）", MpvVideoOutput.GPU_NEXT.value)
+        )
+
+        val mpvAudioOutputData = mapOf(
+            Pair("自动（优先AAudio）", MpvAudioOutput.AUTO.value),
+            Pair("AudioTrack", MpvAudioOutput.AUDIOTRACK.value),
+            Pair("OpenSL ES", MpvAudioOutput.OPENSLES.value)
+        )
+
+        val mpvAssOverrideData = mapOf(
+            Pair("保留特效（默认）", MpvAssOverride.NO.value),
+            Pair("仅缩放字号", MpvAssOverride.SCALE.value),
+            Pair("强制自定义样式", MpvAssOverride.FORCE.value)
+        )
+
         val ijkPreference = arrayOf(
             "media_code_c",
             "media_code_c_h265",
@@ -63,6 +86,13 @@ class PlayerSettingFragment : PreferenceFragmentCompat() {
             "vlc_pixel_format_type",
             "vlc_hardware_acceleration",
             "vlc_audio_output"
+        )
+
+        val mpvPreference = arrayOf(
+            "mpv_hwdec",
+            "mpv_vo",
+            "mpv_audio_output",
+            "mpv_ass_override"
         )
     }
 
@@ -123,22 +153,58 @@ class PlayerSettingFragment : PreferenceFragmentCompat() {
             entryValues = vlcAudioOutput.values.toTypedArray()
         }
 
+        //MPV硬件解码
+        bindListPreference("mpv_hwdec", mpvHwDecData)
+
+        //MPV视频渲染器
+        bindListPreference("mpv_vo", mpvVoData)
+
+        //MPV音频输出
+        bindListPreference("mpv_audio_output", mpvAudioOutputData)
+
+        //MPV ASS字幕样式覆盖
+        bindListPreference("mpv_ass_override", mpvAssOverrideData)
+
         super.onViewCreated(view, savedInstanceState)
+    }
+
+    private fun bindListPreference(key: String, data: Map<String, String>) {
+        findPreference<ListPreference>(key)?.apply {
+            entries = data.keys.toTypedArray()
+            entryValues = data.values.toTypedArray()
+            summary = data.entries.find { it.value == value }?.key ?: entry
+            setOnPreferenceChangeListener { _, newValue ->
+                data.forEach {
+                    if (it.value == newValue) {
+                        summary = it.key
+                    }
+                }
+                return@setOnPreferenceChangeListener true
+            }
+        }
     }
 
     private fun updateVisible(playerType: String) {
         when (playerType) {
             PlayerType.TYPE_IJK_PLAYER.value.toString() -> {
                 vlcPreference.forEach { findPreference<Preference>(it)?.isVisible = false }
+                mpvPreference.forEach { findPreference<Preference>(it)?.isVisible = false }
                 ijkPreference.forEach { findPreference<Preference>(it)?.isVisible = true }
             }
             PlayerType.TYPE_VLC_PLAYER.value.toString() -> {
                 ijkPreference.forEach { findPreference<Preference>(it)?.isVisible = false }
+                mpvPreference.forEach { findPreference<Preference>(it)?.isVisible = false }
                 vlcPreference.forEach { findPreference<Preference>(it)?.isVisible = true }
+            }
+            PlayerType.TYPE_MPV_PLAYER.value.toString() -> {
+                ijkPreference.forEach { findPreference<Preference>(it)?.isVisible = false }
+                vlcPreference.forEach { findPreference<Preference>(it)?.isVisible = false }
+                mpvPreference.forEach { findPreference<Preference>(it)?.isVisible = true }
             }
             else -> {
                 vlcPreference.forEach { findPreference<Preference>(it)?.isVisible = false }
                 ijkPreference.forEach { findPreference<Preference>(it)?.isVisible = false }
+                mpvPreference.forEach { findPreference<Preference>(it)?.isVisible = false }
             }
         }
     }
@@ -152,6 +218,10 @@ class PlayerSettingFragment : PreferenceFragmentCompat() {
                 "vlc_pixel_format_type" -> PlayerConfig.getUseVLCPixelFormat()
                 "vlc_hardware_acceleration" -> PlayerConfig.getUseVLCHWDecoder().toString()
                 "vlc_audio_output" -> PlayerConfig.getUseVLCAudioOutput()
+                "mpv_hwdec" -> PlayerConfig.getMpvHwDec()
+                "mpv_vo" -> PlayerConfig.getMpvVideoOutput()
+                "mpv_audio_output" -> PlayerConfig.getMpvAudioOutput()
+                "mpv_ass_override" -> PlayerConfig.getMpvAssOverride()
                 else -> super.getString(key, defValue)
             }
         }
@@ -164,6 +234,10 @@ class PlayerSettingFragment : PreferenceFragmentCompat() {
                     "vlc_pixel_format_type" -> PlayerConfig.putUseVLCPixelFormat(value)
                     "vlc_hardware_acceleration" -> PlayerConfig.putUseVLCHWDecoder(value.toInt())
                     "vlc_audio_output" -> PlayerConfig.putUseVLCAudioOutput(value)
+                    "mpv_hwdec" -> PlayerConfig.putMpvHwDec(value)
+                    "mpv_vo" -> PlayerConfig.putMpvVideoOutput(value)
+                    "mpv_audio_output" -> PlayerConfig.putMpvAudioOutput(value)
+                    "mpv_ass_override" -> PlayerConfig.putMpvAssOverride(value)
                     else -> super.putString(key, value)
                 }
             } else {

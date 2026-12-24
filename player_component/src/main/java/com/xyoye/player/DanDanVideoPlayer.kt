@@ -410,7 +410,15 @@ class DanDanVideoPlayer(
     }
 
     override fun updateSubtitleOffsetTime() {
-        mVideoPlayer.setSubtitleOffset(PlayerInitializer.Subtitle.offsetPosition)
+        if (this::mVideoPlayer.isInitialized) {
+            mVideoPlayer.setSubtitleOffset(PlayerInitializer.Subtitle.offsetPosition)
+        }
+    }
+
+    override fun updateSubtitleStyle() {
+        if (this::mVideoPlayer.isInitialized) {
+            mVideoPlayer.updateSubtitleStyle()
+        }
     }
 
     override fun supportAddTrack(type: TrackType): Boolean {

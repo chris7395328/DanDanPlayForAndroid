@@ -9,6 +9,7 @@ import com.hierynomus.smbj.session.Session
 import com.hierynomus.smbj.share.DiskShare
 import com.rapid7.client.dcerpc.mssrvs.ServerService
 import com.rapid7.client.dcerpc.transport.SMBTransportFactories
+import com.xyoye.common_component.extension.basicFileInfo
 import com.xyoye.common_component.extension.open
 import com.xyoye.common_component.extension.openDirectory
 import com.xyoye.common_component.extension.openFile
@@ -130,7 +131,15 @@ class SmbStorage(library: MediaLibraryEntity) : AbstractStorage(library) {
                 val fileInfo = entry.standardFileInfo()
                 val directory = fileInfo.isDirectory
                 val fileLength = if (directory) 0L else fileInfo.endOfFile
-                SmbStorageFile(this, shareName, filePath, fileLength, directory)
+                val lastModified = try {
+                    val basicInfo = entry.basicFileInfo()
+                    basicInfo.lastWriteTime?.toEpochMillis()
+                        ?: basicInfo.changeTime?.toEpochMillis()
+                        ?: 0L
+                } catch (_: Exception) {
+                    0L
+                }
+                SmbStorageFile(this, shareName, filePath, fileLength, directory, lastModified)
             }
         } catch (e: Exception) {
             e.printStackTrace()
@@ -248,8 +257,11 @@ class SmbStorage(library: MediaLibraryEntity) : AbstractStorage(library) {
                     val fileAttributes = info.fileAttributes
                     val isDirectory = (fileAttributes and FileAttributes.FILE_ATTRIBUTE_DIRECTORY.value) != 0L
                     val fileLength = if (isDirectory) 0L else info.endOfFile
+                    val lastModified = info.lastWriteTime?.toEpochMillis()
+                        ?: info.changeTime?.toEpochMillis()
+                        ?: 0L
 
-                    SmbStorageFile(this, shareName, childPath, fileLength, isDirectory)
+                    SmbStorageFile(this, shareName, childPath, fileLength, isDirectory, lastModified)
                 }
                 .filter { it.filePath().isNotEmpty() }
         } catch (e: Exception) {

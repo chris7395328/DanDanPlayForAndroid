@@ -39,6 +39,10 @@ import com.xyoye.data_component.data.screeencast.RemoteControlResult
 import com.xyoye.data_component.data.screeencast.RemotePlayerStatus
 import com.xyoye.data_component.enums.DanmakuLanguage
 import com.xyoye.data_component.enums.MediaType
+import com.xyoye.data_component.enums.MpvAssOverride
+import com.xyoye.data_component.enums.MpvAudioOutput
+import com.xyoye.data_component.enums.MpvHwDec
+import com.xyoye.data_component.enums.MpvVideoOutput
 import com.xyoye.data_component.enums.PixelFormat
 import com.xyoye.data_component.enums.PlayerType
 import com.xyoye.data_component.enums.SurfaceType
@@ -408,6 +412,16 @@ private fun updatePlayer(source: BaseVideoSource) {
             VLCHWDecode.valueOf(PlayerConfig.getUseVLCHWDecoder())
         PlayerInitializer.Player.vlcAudioOutput =
             VLCAudioOutput.valueOf(PlayerConfig.getUseVLCAudioOutput())
+
+        //MPVPlayer配置
+        PlayerInitializer.Player.mpvHwDec =
+            MpvHwDec.valueOfValue(PlayerConfig.getMpvHwDec())
+        PlayerInitializer.Player.mpvVideoOutput =
+            MpvVideoOutput.valueOfValue(PlayerConfig.getMpvVideoOutput())
+        PlayerInitializer.Player.mpvAudioOutput =
+            MpvAudioOutput.valueOfValue(PlayerConfig.getMpvAudioOutput())
+        PlayerInitializer.Player.mpvAssOverride =
+            MpvAssOverride.valueOfValue(PlayerConfig.getMpvAssOverride())
 
         //弹幕配置
         PlayerInitializer.Danmu.size = DanmuConfig.getDanmuSize()

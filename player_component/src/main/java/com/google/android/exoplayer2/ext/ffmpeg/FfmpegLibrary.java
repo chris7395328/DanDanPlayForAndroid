@@ -35,9 +35,9 @@ public final class FfmpegLibrary {
   private static final String TAG = "FfmpegLibrary";
 
   private static final LibraryLoader LOADER = new LibraryLoader(
-              "avutil",
-              "swresample",
-              "avcodec",
+              "exutil",
+              "exresample",
+              "excodec",
               "ffmpeg_jni"
   ) {
     @Override

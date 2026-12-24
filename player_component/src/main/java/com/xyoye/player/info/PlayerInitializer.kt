@@ -2,6 +2,10 @@ package com.xyoye.player.info
 
 import android.graphics.Color
 import com.xyoye.data_component.enums.DanmakuLanguage
+import com.xyoye.data_component.enums.MpvAssOverride
+import com.xyoye.data_component.enums.MpvAudioOutput
+import com.xyoye.data_component.enums.MpvHwDec
+import com.xyoye.data_component.enums.MpvVideoOutput
 import com.xyoye.data_component.enums.PixelFormat
 import com.xyoye.data_component.enums.PlayerType
 import com.xyoye.data_component.enums.SurfaceType
@@ -39,6 +43,10 @@ object PlayerInitializer {
         var videoSpeed = DEFAULT_SPEED
         var pressVideoSpeed = DEFAULT_PRESS_SPEED
         var vlcAudioOutput = VLCAudioOutput.AUTO
+        var mpvHwDec = MpvHwDec.AUTO_COPY
+        var mpvVideoOutput = MpvVideoOutput.GPU
+        var mpvAudioOutput = MpvAudioOutput.AUTO
+        var mpvAssOverride = MpvAssOverride.NO
         var isAutoPlayNext = true
     }
 

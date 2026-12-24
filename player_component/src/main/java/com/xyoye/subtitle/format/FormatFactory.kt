@@ -9,7 +9,7 @@ import java.util.*
 object FormatFactory {
     fun findFormat(path: String): TimedTextFileFormat? {
         return when (getFileExtension(path).uppercase(Locale.ROOT)) {
-            "ASS" -> FormatASS()
+            "ASS", "SSA" -> FormatASS()
             "SCC" -> FormatSCC()
             "SRT" -> FormatSRT()
             "STL" -> FormatSTL()

@@ -61,6 +61,11 @@ interface StorageFile {
     fun fileLength(): Long
 
     /**
+     * 文件修改时间（毫秒时间戳）
+     */
+    fun fileModifiedTime(): Long
+
+    /**
      * 文件在所有媒体库中的唯一值
      */
     fun uniqueKey(): String

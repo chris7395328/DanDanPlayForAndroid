@@ -30,6 +30,7 @@ class StorageFileMenus private constructor(
     private val searchItem = menu.findItem(R.id.item_search)
     private val sortNameItem = menu.findItem(R.id.action_sort_by_name)
     private val sortSizeItem = menu.findItem(R.id.action_sort_by_size)
+    private val sortModifiedTimeItem = menu.findItem(R.id.action_sort_by_modified_time)
     private val sortOrderAsc = menu.findItem(R.id.action_sort_order_asc)
     private val sortDirectoryFirst = menu.findItem(R.id.action_sort_directory_first)
 
@@ -67,6 +68,7 @@ class StorageFileMenus private constructor(
         when (StorageSortOption.getSort()) {
             StorageSort.NAME -> sortNameItem
             StorageSort.SIZE -> sortSizeItem
+            StorageSort.MODIFIED_TIME -> sortModifiedTimeItem
         }.isChecked = true
 
         sortOrderAsc.isChecked = StorageSortOption.isAsc()
@@ -84,6 +86,7 @@ class StorageFileMenus private constructor(
         val changed = when (item.itemId) {
             R.id.action_sort_by_name -> StorageSortOption.setSort(StorageSort.NAME)
             R.id.action_sort_by_size -> StorageSortOption.setSort(StorageSort.SIZE)
+            R.id.action_sort_by_modified_time -> StorageSortOption.setSort(StorageSort.MODIFIED_TIME)
             R.id.action_sort_order_asc -> StorageSortOption.changeAsc()
             R.id.action_sort_directory_first -> StorageSortOption.changeDirectoryFirst()
             else -> false

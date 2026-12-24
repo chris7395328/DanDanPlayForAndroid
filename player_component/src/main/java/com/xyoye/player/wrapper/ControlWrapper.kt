@@ -317,18 +317,22 @@ class ControlWrapper(
 
     override fun updateTextSize() {
         mSubtitleController.updateTextSize()
+        mVideoPlayer.updateSubtitleStyle()
     }
 
     override fun updateStrokeWidth() {
         mSubtitleController.updateStrokeWidth()
+        mVideoPlayer.updateSubtitleStyle()
     }
 
     override fun updateTextColor() {
         mSubtitleController.updateTextColor()
+        mVideoPlayer.updateSubtitleStyle()
     }
 
     override fun updateStrokeColor() {
         mSubtitleController.updateStrokeColor()
+        mVideoPlayer.updateSubtitleStyle()
     }
 
     override fun updateSubtitleOffsetTime() {

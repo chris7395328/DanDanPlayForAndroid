@@ -1,5 +1,9 @@
 package com.xyoye.common_component.config
 
+import com.xyoye.data_component.enums.MpvAssOverride
+import com.xyoye.data_component.enums.MpvAudioOutput
+import com.xyoye.data_component.enums.MpvHwDec
+import com.xyoye.data_component.enums.MpvVideoOutput
 import com.xyoye.data_component.enums.PixelFormat
 import com.xyoye.data_component.enums.PlayerType
 import com.xyoye.data_component.enums.VLCAudioOutput
@@ -49,6 +53,22 @@ object PlayerConfigTable {
     //VLC音频输出
     @MMKVFiled
     val useVLCAudioOutput = VLCAudioOutput.AUTO.value
+
+    //MPV硬件解码模式
+    @MMKVFiled
+    val mpvHwDec = MpvHwDec.AUTO_COPY.value
+
+    //MPV视频输出渲染器
+    @MMKVFiled
+    val mpvVideoOutput = MpvVideoOutput.GPU.value
+
+    //MPV音频输出
+    @MMKVFiled
+    val mpvAudioOutput = MpvAudioOutput.AUTO.value
+
+    //MPV ASS字幕样式覆盖模式
+    @MMKVFiled
+    val mpvAssOverride = MpvAssOverride.NO.value
 
     //视频倍速
     @MMKVFiled

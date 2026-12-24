@@ -6,7 +6,8 @@ package com.xyoye.data_component.enums
 
 enum class StorageSort(val value: Int) {
     NAME(0),
-    SIZE(1);
+    SIZE(1),
+    MODIFIED_TIME(2);
 
     companion object {
         fun formValue(value: Int): StorageSort {

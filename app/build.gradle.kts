@@ -35,6 +35,12 @@ android {
             isUniversalApk = true
         }
     }
+
+    packagingOptions {
+        jniLibs {
+            pickFirsts.add("**/libc++_shared.so")
+        }
+    }
 }
 
 kapt {

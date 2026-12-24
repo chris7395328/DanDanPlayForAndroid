@@ -2,310 +2,1058 @@ package com.xyoye.player.kernel.impl.mpv
 
 import android.content.Context
 import android.graphics.Point
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.Surface
+import com.xyoye.common_component.utils.SupervisorScope
 import com.xyoye.data_component.bean.VideoTrackBean
+import com.xyoye.data_component.enums.MpvVideoOutput
 import com.xyoye.data_component.enums.TrackType
+import com.xyoye.data_component.enums.VideoScreenScale
+import com.xyoye.player.info.PlayerInitializer
 import com.xyoye.player.kernel.inter.AbstractVideoPlayer
 import com.xyoye.player.utils.PlayerConstant
 import com.xyoye.player.utils.VideoLog
+import dev.jdtech.mpv.MPVLib
+import kotlinx.coroutines.launch
+import java.io.File
 
 /**
- * MPV 播放器实现类
+ * High-performance MPV playback kernel powered by dev.jdtech.mpv:libmpv:1.1.0.
  *
- * 集成说明：
- * 1. 需要编译或获取 libmpv 的 Android 库（.so 文件和 AAR）
- * 2. 可以参考 mpv-android 项目 (https://github.com/mpv-android/mpv-android) 进行构建
- * 3. 构建完成后，将 .so 文件放入 player_component/libs/{arch}/ 目录
- * 4. 将 Java/Kotlin 绑定代码放入项目中
- * 5. 在此类中填入实际的 MPV 库调用
- *
- * MPV 功能特性：
- * - 硬件解码支持
- * - 倍速播放 (0.01x - 100x)
- * - ASS/SSA 字幕支持 (通过 libass)
- * - 多音轨/字幕轨切换
- * - 网络流播放支持
- * - 高级渲染选项
+ * Uses libass + Fontconfig for faithful ASS/SSA effects subtitle rendering while
+ * rendering directly to a full-bleed SurfaceView so Danmaku overlays stay smooth.
  */
 class MpvVideoPlayer(private val mContext: Context) : AbstractVideoPlayer() {
 
     companion object {
-        private val TAG = MpvVideoPlayer::class.java.simpleName
-        
-        // MPV 配置选项
-        private const val OPTION_HWDEC = "hwdec"
-        private const val OPTION_VO = "vo"
-        private const val OPTION_AO = "ao"
-        private const val OPTION_SPEED = "speed"
-        private const val OPTION_VOLUME = "volume"
-        private const val OPTION_SUB_DELAY = "sub-delay"
-        private const val OPTION_LOOP = "loop-file"
+        private const val TAG = "MpvVideoPlayer"
+        private const val DEFAULT_SLANG = "zh,chi,zho,chs,cht,zh-Hans,zh-Hant,zh-CN,zh-TW,sc,tc"
+        private const val DEFAULT_ALANG = "jpn,ja,jp,zh,chi,zho"
     }
 
-    // 播放器状态
-    private var mCurrentDuration = 0L
-    private val mVideoSize = Point(0, 0)
+    private data class PendingExternalTrack(
+        val type: TrackType,
+        val path: String,
+        val displayTitle: String
+    )
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val stateTracker = MpvPlaybackStateTracker()
+    private val surfaceLock = Any()
+    private val trackLock = Any()
+
+    @Volatile
+    private var mpv: MPVLib? = null
+
+    @Volatile
+    private var isInitialized = false
+
+    @Volatile
+    private var isFileLoaded = false
+
+    @Volatile
+    private var mediaGeneration = 0
+
+    @Volatile
+    private var configuredVo = MpvVideoOutput.GPU.value
+
+    @Volatile
+    private var currentSurface: Surface? = null
+
+    @Volatile
+    private var surfaceWidth = 0
+
+    @Volatile
+    private var surfaceHeight = 0
+
+    @Volatile
+    private var isVideoDisabledForBackground = false
+
+    @Volatile
+    private var currentScreenScale = PlayerInitializer.screenScale
+
+    @Volatile
+    private var currentVideoRotation = 0
+
+    @Volatile
+    private var currentLooping = false
+
+    @Volatile
     private var currentSpeed = 1.0f
-    private var currentVolume = 1.0f
-    private var isSeeking = false
-    private var isPlayingState = false
-    
-    // TODO: 替换为实际的 MPV 播放器实例
-    // 例如：private var mpvPlayer: MPVLib? = null
-    private var mpvPlayer: Any? = null
+
+    @Volatile
+    private var currentVolumePercent = 100.0
+
+    @Volatile
+    private var currentPositionMs = 0L
+
+    @Volatile
+    private var currentDurationMs = 0L
+
+    @Volatile
+    private var demuxerCacheTimeSec = 0.0
+
+    @Volatile
+    private var bufferedPercent = 0
+
+    @Volatile
+    private var tcpSpeed = 0L
+
+    @Volatile
+    private var videoWidth = 0
+
+    @Volatile
+    private var videoHeight = 0
+
+    @Volatile
+    private var cachedSubtitleTracks: List<VideoTrackBean> = emptyList()
+
+    @Volatile
+    private var cachedAudioTracks: List<VideoTrackBean> = emptyList()
+
+    @Volatile
+    private var dataSourcePath: String = ""
+
+    @Volatile
+    private var dataSourceHeaders: Map<String, String>? = null
+
+    private val pendingExternalTracks = mutableListOf<PendingExternalTrack>()
+    private val attachedExternalPaths = mutableSetOf<String>()
+
+    private val eventObserver = object : MPVLib.EventObserver {
+        override fun event(eventId: Int) {
+            if (stateTracker.isReleased) {
+                return
+            }
+            when (eventId) {
+                MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
+                    isFileLoaded = true
+                    flushPendingExternalTracks(mediaGeneration)
+                    applyCurrentSubtitleOffset()
+                    refreshCachedTracks()
+                    dispatchActions(stateTracker.onFileLoaded())
+                }
+
+                MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
+                    dispatchActions(stateTracker.onPlaybackRestart())
+                }
+
+                MPVLib.MpvEvent.MPV_EVENT_VIDEO_RECONFIG -> {
+                    refreshVideoSize()
+                }
+
+                MPVLib.MpvEvent.MPV_EVENT_SHUTDOWN -> {
+                    isFileLoaded = false
+                }
+            }
+        }
+
+        override fun eventEndFile(reason: Int, error: Int) {
+            if (stateTracker.isReleased) {
+                return
+            }
+            isFileLoaded = false
+            dispatchActions(stateTracker.onEndFile(reason, error))
+        }
+
+        override fun eventProperty(property: String, value: Long) {
+            if (stateTracker.isReleased) {
+                return
+            }
+            when (property) {
+                "cache-speed" -> tcpSpeed = value.coerceAtLeast(0L)
+                "dwidth", "video-params/w" -> {
+                    if (value > 0L) {
+                        val w = value.toInt()
+                        if (w != videoWidth) {
+                            videoWidth = w
+                            notifyVideoSizeIfValid()
+                        }
+                    }
+                }
+
+                "dheight", "video-params/h" -> {
+                    if (value > 0L) {
+                        val h = value.toInt()
+                        if (h != videoHeight) {
+                            videoHeight = h
+                            notifyVideoSizeIfValid()
+                        }
+                    }
+                }
+
+                "track-list/count" -> refreshCachedTracks()
+            }
+        }
+
+        override fun eventProperty(property: String, value: Double) {
+            if (stateTracker.isReleased) {
+                return
+            }
+            when (property) {
+                "time-pos" -> {
+                    if (value >= 0.0) {
+                        currentPositionMs = (value * 1000.0).toLong()
+                    }
+                }
+
+                "duration" -> {
+                    if (value > 0.0) {
+                        currentDurationMs = (value * 1000.0).toLong()
+                        updateBufferedPercent()
+                    }
+                }
+
+                "demuxer-cache-time" -> {
+                    demuxerCacheTimeSec = value.coerceAtLeast(0.0)
+                    updateBufferedPercent()
+                }
+
+                "speed" -> {
+                    if (value > 0.0) {
+                        currentSpeed = value.toFloat()
+                    }
+                }
+            }
+        }
+
+        override fun eventProperty(property: String, value: Boolean) {
+            if (stateTracker.isReleased) {
+                return
+            }
+            when (property) {
+                "pause" -> dispatchActions(stateTracker.onPauseChanged(value))
+                "paused-for-cache" -> dispatchActions(stateTracker.onBufferingChanged(value))
+            }
+        }
+
+        override fun eventProperty(property: String, value: String) {
+            if (stateTracker.isReleased) {
+                return
+            }
+            when (property) {
+                "sid", "aid" -> refreshCachedTracks()
+            }
+        }
+    }
+
+    private val logObserver = object : MPVLib.LogObserver {
+        override fun logMessage(prefix: String, level: Int, text: String) {
+            if (stateTracker.isReleased) {
+                return
+            }
+            val msg = "$TAG [$prefix] ${text.trimEnd()}"
+            if (level <= MPVLib.MpvLogLevel.MPV_LOG_LEVEL_ERROR) {
+                VideoLog.e(msg)
+            } else {
+                VideoLog.d(msg)
+            }
+        }
+    }
 
     override fun initPlayer() {
-        VideoLog.d("$TAG--initPlayer--> 初始化 MPV 播放器")
-        
-        // TODO: 初始化 MPV 播放器
-        // 1. 创建 MPV 实例
-        // 2. 设置默认配置选项
-        // 3. 初始化事件监听
-        // 4. 设置硬件解码选项
-        
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            VideoLog.e("$TAG--initPlayer--> MPV requires Android 7.0 (API 24) or higher")
+            postToMain {
+                mPlayerEventListener.onError(
+                    UnsupportedOperationException("MPV 内核需要 Android 7.0 及以上系统")
+                )
+            }
+            return
+        }
+
+        val instance = try {
+            MPVLib.create(mContext)
+        } catch (t: Throwable) {
+            VideoLog.e("$TAG--initPlayer--> Failed to create MPVLib: ${t.message}")
+            postToMain { mPlayerEventListener.onError(RuntimeException("MPV 初始化失败", t)) }
+            return
+        }
+
+        if (instance == null) {
+            val error = MPVLib.getLoadError()
+            VideoLog.e("$TAG--initPlayer--> MPVLib.create returned null: ${error?.message}")
+            postToMain {
+                mPlayerEventListener.onError(
+                    RuntimeException("MPV 原生库加载失败", error)
+                )
+            }
+            return
+        }
+
+        mpv = instance
         setOptions()
-        initMpvEventListener()
+        instance.addObserver(eventObserver)
+        if (PlayerInitializer.isPrintLog) {
+            instance.addLogObserver(logObserver)
+            instance.requestLogMessages("warn")
+        }
+
+        try {
+            instance.init()
+            isInitialized = true
+        } catch (t: Throwable) {
+            VideoLog.e("$TAG--initPlayer--> mpv.init failed: ${t.message}")
+            mpv = null
+            instance.removeObserver(eventObserver)
+            instance.removeLogObserver(logObserver)
+            instance.destroy()
+            postToMain { mPlayerEventListener.onError(RuntimeException("MPV 启动失败", t)) }
+            return
+        }
+
+        registerObservedProperties(instance)
+        updateSubtitleStyle()
+        applyCurrentSubtitleOffset()
+    }
+
+    override fun setOptions() {
+        val instance = mpv ?: return
+        val fontConfig = MpvSubtitleHelper.prepareFontConfig(mContext)
+        configuredVo = PlayerInitializer.Player.mpvVideoOutput.value
+
+        // Core & config isolation
+        instance.setOptionString("config", "no")
+        instance.setOptionString("config-dir", fontConfig.configDir.absolutePath)
+
+        // Start with vo=null until a valid Surface is attached to avoid EGL init errors.
+        instance.setOptionString("vo", "null")
+        instance.setOptionString("gpu-context", "android")
+        instance.setOptionString("opengl-es", "yes")
+
+        // Hardware decoding (zero-copy mediacodec first, fallback to copy & software)
+        instance.setOptionString("hwdec", PlayerInitializer.Player.mpvHwDec.value)
+        instance.setOptionString("hwdec-codecs", "all")
+        instance.setOptionString("vd-lavc-threads", "0")
+        instance.setOptionString("vd-lavc-fast", "yes")
+
+        // Fast scaling defaults for vo=gpu to minimize frame time & keep Danmaku smooth
+        if (configuredVo == MpvVideoOutput.GPU.value) {
+            instance.setOptionString("scale", "bilinear")
+            instance.setOptionString("dscale", "bilinear")
+            instance.setOptionString("cscale", "bilinear")
+            instance.setOptionString("dither-depth", "no")
+            instance.setOptionString("deband", "no")
+            instance.setOptionString("correct-downscaling", "no")
+        }
+
+        // Audio output
+        instance.setOptionString("ao", PlayerInitializer.Player.mpvAudioOutput.value)
+
+        // Embedded player lifecycle
+        instance.setOptionString("keep-open", "no")
+        instance.setOptionString("idle", "yes")
+        instance.setOptionString("force-window", "no")
+        instance.setOptionString("osc", "no")
+        instance.setOptionString("osd-level", "0")
+        instance.setOptionString("input-default-bindings", "no")
+        instance.setOptionString("input-vo-keyboard", "no")
+        instance.setOptionString("save-position-on-quit", "no")
+        instance.setOptionString("ytdl", "no")
+
+        // Network & WebDAV caching (libmpv 1.1.0 ships no Android CA bundle for mbedTLS)
+        instance.setOptionString("cache", "yes")
+        instance.setOptionString("demuxer-max-bytes", "64MiB")
+        instance.setOptionString("demuxer-max-back-bytes", "32MiB")
+        instance.setOptionString("demuxer-readahead-secs", "20")
+        instance.setOptionString("network-timeout", "30")
+        instance.setOptionString("tls-verify", "no")
+
+        // ASS/SSA effects subtitle rendering via libass + Fontconfig
+        instance.setOptionString("sub-ass", "yes")
+        instance.setOptionString("embeddedfonts", "yes")
+        instance.setOptionString("sub-font-provider", "fontconfig")
+        instance.setOptionString("sub-fonts-dir", fontConfig.customFontsDir.absolutePath)
+        instance.setOptionString("sub-font", "sans-serif")
+        instance.setOptionString("sub-ass-override", PlayerInitializer.Player.mpvAssOverride.value)
+        instance.setOptionString("sub-ass-force-margins", "no")
+        instance.setOptionString("sub-use-margins", "yes")
+        instance.setOptionString("sub-fix-timing", "no")
+        instance.setOptionString("sub-ass-vsfilter-aspect-compat", "yes")
+        instance.setOptionString("blend-subtitles", "no")
+        instance.setOptionString("demuxer-mkv-subtitle-preroll", "yes")
+
+        // External subtitle discovery is managed by DanDanPlay's StorageVideoSourceFactory
+        instance.setOptionString("sub-auto", "no")
+        instance.setOptionString("slang", DEFAULT_SLANG)
+        instance.setOptionString("alang", DEFAULT_ALANG)
+    }
+
+    private fun registerObservedProperties(instance: MPVLib) {
+        instance.observeProperty("time-pos", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+        instance.observeProperty("duration", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+        instance.observeProperty("pause", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+        instance.observeProperty("paused-for-cache", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+        instance.observeProperty("demuxer-cache-time", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+        instance.observeProperty("cache-speed", MPVLib.MpvFormat.MPV_FORMAT_INT64)
+        instance.observeProperty("speed", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+        instance.observeProperty("dwidth", MPVLib.MpvFormat.MPV_FORMAT_INT64)
+        instance.observeProperty("dheight", MPVLib.MpvFormat.MPV_FORMAT_INT64)
+        instance.observeProperty("video-params/w", MPVLib.MpvFormat.MPV_FORMAT_INT64)
+        instance.observeProperty("video-params/h", MPVLib.MpvFormat.MPV_FORMAT_INT64)
+        instance.observeProperty("track-list/count", MPVLib.MpvFormat.MPV_FORMAT_INT64)
+        instance.observeProperty("sid", MPVLib.MpvFormat.MPV_FORMAT_STRING)
+        instance.observeProperty("aid", MPVLib.MpvFormat.MPV_FORMAT_STRING)
     }
 
     override fun setDataSource(path: String, headers: Map<String, String>?) {
-        VideoLog.d("$TAG--setDataSource--> $path")
-        
+        if (path.isEmpty()) {
+            mPlayerEventListener.onInfo(PlayerConstant.MEDIA_INFO_URL_EMPTY, 0)
+            return
+        }
+        dataSourcePath = path
+        dataSourceHeaders = headers?.toMap()
+        synchronized(trackLock) {
+            pendingExternalTracks.clear()
+            attachedExternalPaths.clear()
+            cachedSubtitleTracks = emptyList()
+            cachedAudioTracks = emptyList()
+        }
+    }
+
+    override fun setSurface(surface: Surface) {
+        attachMpvSurface(surface, surfaceWidth, surfaceHeight)
+    }
+
+    override fun clearSurface(surface: Surface) {
+        detachMpvSurface(surface)
+    }
+
+    fun attachMpvSurface(surface: Surface, width: Int, height: Int) {
+        if (!surface.isValid) {
+            return
+        }
+        synchronized(surfaceLock) {
+            val instance = mpv ?: return
+            if (!isInitialized || stateTracker.isReleased) {
+                return
+            }
+            currentSurface = surface
+            instance.attachSurface(surface)
+            if (width > 0 && height > 0) {
+                surfaceWidth = width
+                surfaceHeight = height
+                instance.setPropertyString("android-surface-size", "${width}x${height}")
+            }
+            if (isVideoDisabledForBackground) {
+                isVideoDisabledForBackground = false
+                instance.setPropertyString("vid", "auto")
+            }
+            instance.setPropertyString("vo", configuredVo)
+            applyScreenScaleInternal(instance, currentScreenScale)
+            instance.setPropertyInt("video-rotate", currentVideoRotation)
+        }
+    }
+
+    fun onSurfaceSizeChanged(surface: Surface, width: Int, height: Int) {
+        if (!surface.isValid || width <= 0 || height <= 0) {
+            return
+        }
+        synchronized(surfaceLock) {
+            val instance = mpv ?: return
+            if (!isInitialized || stateTracker.isReleased) {
+                return
+            }
+            surfaceWidth = width
+            surfaceHeight = height
+            if (currentSurface !== surface) {
+                currentSurface = surface
+                instance.attachSurface(surface)
+                if (isVideoDisabledForBackground) {
+                    isVideoDisabledForBackground = false
+                    instance.setPropertyString("vid", "auto")
+                }
+                instance.setPropertyString("vo", configuredVo)
+                applyScreenScaleInternal(instance, currentScreenScale)
+                instance.setPropertyInt("video-rotate", currentVideoRotation)
+            }
+            instance.setPropertyString("android-surface-size", "${width}x${height}")
+        }
+    }
+
+    fun detachMpvSurface(surface: Surface?) {
+        synchronized(surfaceLock) {
+            val instance = mpv ?: return
+            if (surface != null && currentSurface !== surface) {
+                return
+            }
+            if (currentSurface == null) {
+                return
+            }
+            currentSurface = null
+            // Disable VO before detaching the ANativeWindow to avoid EGL hangs or crashes.
+            if (isInitialized) {
+                instance.setPropertyString("vo", "null")
+                instance.detachSurface()
+            }
+        }
+    }
+
+    fun onHostPause(keepPlaying: Boolean) {
+        synchronized(surfaceLock) {
+            val instance = mpv ?: return
+            if (!isInitialized || stateTracker.isReleased) {
+                return
+            }
+            if (keepPlaying) {
+                isVideoDisabledForBackground = true
+                instance.setPropertyString("vid", "no")
+            }
+            if (currentSurface != null) {
+                currentSurface = null
+                instance.setPropertyString("vo", "null")
+                instance.detachSurface()
+            }
+        }
+    }
+
+    fun onHostResume() {
+        synchronized(surfaceLock) {
+            val instance = mpv ?: return
+            if (!isInitialized || stateTracker.isReleased) {
+                return
+            }
+            val surface = currentSurface
+            if (surface != null && surface.isValid) {
+                if (isVideoDisabledForBackground) {
+                    isVideoDisabledForBackground = false
+                    instance.setPropertyString("vid", "auto")
+                }
+                instance.setPropertyString("vo", configuredVo)
+                if (surfaceWidth > 0 && surfaceHeight > 0) {
+                    instance.setPropertyString(
+                        "android-surface-size",
+                        "${surfaceWidth}x${surfaceHeight}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun setScreenScale(scaleType: VideoScreenScale) {
+        currentScreenScale = scaleType
+        val instance = mpv ?: return
+        if (!isInitialized || stateTracker.isReleased) {
+            return
+        }
+        applyScreenScaleInternal(instance, scaleType)
+    }
+
+    fun setVideoRotation(degree: Int) {
+        val normalized = ((degree % 360) + 360) % 360
+        currentVideoRotation = normalized
+        val instance = mpv ?: return
+        if (!isInitialized || stateTracker.isReleased) {
+            return
+        }
+        instance.setPropertyInt("video-rotate", normalized)
+    }
+
+    private fun applyScreenScaleInternal(instance: MPVLib, scaleType: VideoScreenScale) {
+        val config = MpvOptionHelper.resolveScaleOptions(scaleType)
+        instance.setPropertyString("video-aspect-override", config.aspectOverride)
+        instance.setPropertyDouble("panscan", config.panscan)
+        instance.setPropertyString("keepaspect", config.keepAspect)
+        instance.setPropertyString("video-unscaled", config.videoUnscaled)
+    }
+
+    override fun prepareAsync() {
+        val instance = mpv ?: return
+        if (!isInitialized || stateTracker.isReleased) {
+            return
+        }
+        val path = dataSourcePath
         if (path.isEmpty()) {
             mPlayerEventListener.onInfo(PlayerConstant.MEDIA_INFO_URL_EMPTY, 0)
             return
         }
 
-        // TODO: 设置 MPV 播放源
-        // 1. 处理本地文件路径或网络 URL
-        // 2. 设置 HTTP 头（如果需要）
-        // 3. 调用 MPV 的 loadfile 命令
+        val resolvedPath = resolvePlayPath(path)
+        if (resolvedPath == null) {
+            postToMain {
+                mPlayerEventListener.onError(RuntimeException("无法打开播放数据源: $path"))
+            }
+            return
+        }
+
+        resetMediaMetrics()
+        stateTracker.resetForNewMedia()
+        isFileLoaded = false
+        val generation = ++mediaGeneration
+
+        // Apply per-source HTTP headers (e.g. WebDAV Basic Auth, User-Agent, Cookie)
+        val (userAgent, headerFields) = MpvOptionHelper.formatHttpHeaders(dataSourceHeaders)
+        instance.setPropertyString("user-agent", userAgent ?: "libmpv")
+        instance.setPropertyString("http-header-fields", headerFields ?: "")
+        instance.setPropertyString("loop-file", if (currentLooping) "inf" else "no")
+        instance.setPropertyDouble("speed", currentSpeed.toDouble())
+        instance.setPropertyDouble("volume", currentVolumePercent)
+        instance.setPropertyBoolean("pause", false)
+
+        VideoLog.d("$TAG--prepareAsync--> gen=$generation, path=$resolvedPath")
+        instance.command(arrayOf("loadfile", resolvedPath, "replace"))
     }
 
-    override fun setSurface(surface: Surface) {
-        VideoLog.d("$TAG--setSurface--> 设置 Surface")
-        
-        // TODO: 为 MPV 设置渲染 Surface
-        // 1. 将 Surface 传递给 MPV
-        // 2. 设置视频输出 (vo) 为 gpu 或 gles
-    }
-
-    override fun prepareAsync() {
-        VideoLog.d("$TAG--prepareAsync--> 准备播放")
-        
-        // TODO: 开始准备播放
-        // MPV 通常在 loadfile 后自动开始，这里可能需要设置一些选项
-        mPlayerEventListener.onInfo(PlayerConstant.MEDIA_INFO_VIDEO_RENDERING_START, 0)
+    private fun resolvePlayPath(path: String): String? {
+        if (!path.startsWith("content://")) {
+            return path
+        }
+        return try {
+            val pfd = mContext.contentResolver.openFileDescriptor(Uri.parse(path), "r")
+                ?: return null
+            val fd = pfd.detachFd()
+            "fdclose://$fd"
+        } catch (e: Exception) {
+            VideoLog.e("$TAG--resolvePlayPath content URI error: ${e.message}")
+            null
+        }
     }
 
     override fun start() {
-        VideoLog.d("$TAG--start--> 开始播放")
-        isPlayingState = true
-        
-        // TODO: 调用 MPV 的播放命令
-        // 例如：mpvPlayer?.command("set_property", "pause", "no")
+        val instance = mpv ?: return
+        if (!isInitialized || stateTracker.isReleased) {
+            return
+        }
+        stateTracker.onStartRequested()
+        instance.setPropertyBoolean("pause", false)
     }
 
     override fun pause() {
-        VideoLog.d("$TAG--pause--> 暂停播放")
-        isPlayingState = false
-        
-        // TODO: 调用 MPV 的暂停命令
-        // 例如：mpvPlayer?.command("set_property", "pause", "yes")
+        val instance = mpv ?: return
+        if (!isInitialized || stateTracker.isReleased) {
+            return
+        }
+        stateTracker.onPauseRequested()
+        instance.setPropertyBoolean("pause", true)
     }
 
     override fun stop() {
-        VideoLog.d("$TAG--stop--> 停止播放")
-        isPlayingState = false
-        
-        // TODO: 调用 MPV 的停止命令
-        // 例如：mpvPlayer?.command("stop")
+        val instance = mpv ?: return
+        if (!isInitialized || stateTracker.isReleased) {
+            return
+        }
+        stateTracker.onStopRequested()
+        isFileLoaded = false
+        instance.command(arrayOf("stop"))
     }
 
     override fun reset() {
-        VideoLog.d("$TAG--reset--> 重置播放器")
-        
-        // TODO: 重置 MPV 播放器状态
         stop()
-        setOptions()
+        resetMediaMetrics()
+        synchronized(trackLock) {
+            pendingExternalTracks.clear()
+            attachedExternalPaths.clear()
+            cachedSubtitleTracks = emptyList()
+            cachedAudioTracks = emptyList()
+        }
+        stateTracker.resetForNewMedia()
     }
 
     override fun release() {
-        VideoLog.d("$TAG--release--> 释放播放器")
-        
-        stop()
-        
-        // TODO: 释放 MPV 资源
-        // 1. 移除事件监听
-        // 2. 销毁 MPV 实例
-        // 3. 释放 Surface
-        mpvPlayer = null
+        if (stateTracker.isReleased) {
+            return
+        }
+        stateTracker.markReleased()
+        isFileLoaded = false
+        mediaGeneration++
+        mainHandler.removeCallbacksAndMessages(null)
+
+        val instance: MPVLib?
+        synchronized(surfaceLock) {
+            instance = mpv
+            if (instance != null) {
+                instance.removeObserver(eventObserver)
+                instance.removeLogObserver(logObserver)
+                if (currentSurface != null && isInitialized) {
+                    instance.setPropertyString("vo", "null")
+                    instance.detachSurface()
+                }
+                currentSurface = null
+                mpv = null
+            }
+            isInitialized = false
+        }
+
+        synchronized(trackLock) {
+            pendingExternalTracks.clear()
+            attachedExternalPaths.clear()
+            cachedSubtitleTracks = emptyList()
+            cachedAudioTracks = emptyList()
+        }
+
+        // Destroy outside surfaceLock to avoid deadlocking with mpv's event_thread.
+        instance?.destroy()
     }
 
     override fun seekTo(timeMs: Long) {
-        VideoLog.d("$TAG--seekTo--> 跳转到 $timeMs ms")
-        isSeeking = true
-        
-        // TODO: 调用 MPV 的 seek 命令
-        // 例如：mpvPlayer?.command("seek", timeMs.toString(), "absolute")
+        val instance = mpv ?: return
+        if (!isInitialized || stateTracker.isReleased) {
+            return
+        }
+        val clampedMs = timeMs.coerceAtLeast(0L)
+        currentPositionMs = clampedMs
+        val targetSeconds = clampedMs / 1000.0
+        instance.command(arrayOf("seek", targetSeconds.toString(), "absolute"))
     }
 
     override fun setSpeed(speed: Float) {
-        VideoLog.d("$TAG--setSpeed--> 设置倍速: $speed")
         currentSpeed = speed
-        
-        // TODO: 调用 MPV 设置倍速
-        // 例如：mpvPlayer?.setOption(OPTION_SPEED, speed.toString())
+        val instance = mpv ?: return
+        if (!isInitialized || stateTracker.isReleased) {
+            return
+        }
+        instance.setPropertyDouble("speed", speed.toDouble())
     }
 
     override fun setVolume(leftVolume: Float, rightVolume: Float) {
-        val volume = ((leftVolume + rightVolume) / 2 * 100).toInt()
-        VideoLog.d("$TAG--setVolume--> 设置音量: $volume%")
-        currentVolume = (leftVolume + rightVolume) / 2
-        
-        // TODO: 调用 MPV 设置音量
-        // 例如：mpvPlayer?.setOption(OPTION_VOLUME, volume.toString())
+        val volumePercent = (((leftVolume + rightVolume) / 2.0) * 100.0).coerceIn(0.0, 100.0)
+        currentVolumePercent = volumePercent
+        val instance = mpv ?: return
+        if (!isInitialized || stateTracker.isReleased) {
+            return
+        }
+        instance.setPropertyDouble("volume", volumePercent)
     }
 
     override fun setLooping(isLooping: Boolean) {
-        VideoLog.d("$TAG--setLooping--> 循环播放: $isLooping")
-        
-        // TODO: 调用 MPV 设置循环
-        // 例如：mpvPlayer?.setOption(OPTION_LOOP, if (isLooping) "inf" else "no")
-    }
-
-    override fun setOptions() {
-        VideoLog.d("$TAG--setOptions--> 设置 MPV 选项")
-        
-        // TODO: 设置 MPV 配置选项
-        // 基本选项示例：
-        // 1. 硬件解码: hwdec=auto 或 hwdec=auto-safe
-        // 2. 视频输出: vo=gpu 或 vo=gles
-        // 3. 音频输出: ao=aaudio 或 ao=opensles
-        // 4. ASS 字幕: sub-ass=yes
-        // 5. 性能优化选项
+        currentLooping = isLooping
+        val instance = mpv ?: return
+        if (!isInitialized || stateTracker.isReleased) {
+            return
+        }
+        instance.setPropertyString("loop-file", if (isLooping) "inf" else "no")
     }
 
     override fun setSubtitleOffset(offsetMs: Long) {
-        VideoLog.d("$TAG--setSubtitleOffset--> 字幕偏移: $offsetMs ms")
-        
-        // TODO: 设置字幕偏移（单位为秒）
-        // val offsetSeconds = offsetMs / 1000.0
-        // mpvPlayer?.setOption(OPTION_SUB_DELAY, offsetSeconds.toString())
+        val instance = mpv ?: return
+        if (!isInitialized || stateTracker.isReleased) {
+            return
+        }
+        instance.setPropertyDouble("sub-delay", MpvSubtitleHelper.toMpvSubDelaySeconds(offsetMs))
     }
 
-    override fun isPlaying(): Boolean {
-        // TODO: 返回实际的播放状态
-        return isPlayingState
+    override fun updateSubtitleStyle() {
+        val instance = mpv ?: return
+        if (!isInitialized || stateTracker.isReleased) {
+            return
+        }
+        val sub = PlayerInitializer.Subtitle
+        instance.setPropertyString("sub-ass-override", PlayerInitializer.Player.mpvAssOverride.value)
+        instance.setPropertyDouble("sub-scale", MpvSubtitleHelper.toMpvSubScale(sub.textSize))
+        instance.setPropertyDouble("sub-border-size", MpvSubtitleHelper.toMpvBorderSize(sub.strokeWidth))
+        instance.setPropertyString("sub-color", MpvSubtitleHelper.toMpvColor(sub.textColor))
+        instance.setPropertyString("sub-border-color", MpvSubtitleHelper.toMpvColor(sub.strokeColor))
     }
 
-    override fun getCurrentPosition(): Long {
-        // TODO: 从 MPV 获取当前播放位置
-        return 0
-    }
+    override fun isPlaying(): Boolean = stateTracker.isPlaying()
 
-    override fun getDuration(): Long {
-        // TODO: 从 MPV 获取视频总时长
-        return mCurrentDuration
-    }
+    override fun getCurrentPosition(): Long = currentPositionMs
 
-    override fun getSpeed(): Float {
-        // TODO: 从 MPV 获取当前倍速
-        return currentSpeed
-    }
+    override fun getDuration(): Long = currentDurationMs
 
-    override fun getVideoSize(): Point {
-        // TODO: 从 MPV 获取视频尺寸
-        return mVideoSize
-    }
+    override fun getSpeed(): Float = currentSpeed
 
-    override fun getBufferedPercentage(): Int {
-        // TODO: 从 MPV 获取缓冲进度
-        return 0
-    }
+    override fun getVideoSize(): Point = Point(videoWidth, videoHeight)
 
-    override fun getTcpSpeed(): Long {
-        // TODO: 从 MPV 获取网络速度
-        return 0
-    }
+    override fun getBufferedPercentage(): Int = bufferedPercent
+
+    override fun getTcpSpeed(): Long = tcpSpeed
 
     override fun supportAddTrack(type: TrackType): Boolean {
         return type == TrackType.SUBTITLE || type == TrackType.AUDIO
     }
 
     override fun addTrack(track: VideoTrackBean): Boolean {
-        VideoLog.d("$TAG--addTrack--> 添加轨道: ${track.trackResource}")
-        
-        // TODO: 添加外部音轨或字幕
-        // 对于字幕: sub-add 命令
-        // 对于音频: audio-add 命令
-        return false
+        val rawPath = when (track.type) {
+            TrackType.SUBTITLE -> track.type.getSubtitle(track.trackResource)
+            TrackType.AUDIO -> track.type.getAudio(track.trackResource)
+            else -> null
+        }
+        if (rawPath.isNullOrEmpty()) {
+            return false
+        }
+
+        val displayTitle = File(rawPath.replace('\\', '/')).name.ifBlank { rawPath }
+        val pending = PendingExternalTrack(track.type, rawPath, displayTitle)
+        val shouldAttachNow: Boolean
+        val generation: Int
+
+        synchronized(trackLock) {
+            if (rawPath in attachedExternalPaths) {
+                return false
+            }
+            attachedExternalPaths.add(rawPath)
+            generation = mediaGeneration
+            if (!isFileLoaded) {
+                pendingExternalTracks.add(pending)
+                shouldAttachNow = false
+            } else {
+                shouldAttachNow = true
+            }
+        }
+
+        if (shouldAttachNow) {
+            attachExternalTrackAsync(pending, generation)
+        }
+        return true
+    }
+
+    private fun flushPendingExternalTracks(generation: Int) {
+        val tracksToAttach: List<PendingExternalTrack>
+        synchronized(trackLock) {
+            if (pendingExternalTracks.isEmpty()) {
+                return
+            }
+            tracksToAttach = pendingExternalTracks.toList()
+            pendingExternalTracks.clear()
+        }
+        for (track in tracksToAttach) {
+            attachExternalTrackAsync(track, generation)
+        }
+    }
+
+    private fun attachExternalTrackAsync(track: PendingExternalTrack, generation: Int) {
+        SupervisorScope.IO.launch {
+            if (stateTracker.isReleased || generation != mediaGeneration) {
+                return@launch
+            }
+            val resolvedPath = if (track.type == TrackType.SUBTITLE) {
+                MpvSubtitleHelper.ensureUtf8SubtitleFile(mContext, track.path)
+            } else {
+                track.path
+            }
+            if (stateTracker.isReleased || generation != mediaGeneration) {
+                return@launch
+            }
+            val instance = mpv ?: return@launch
+            if (!isInitialized || !isFileLoaded) {
+                return@launch
+            }
+            val cmdName = if (track.type == TrackType.SUBTITLE) "sub-add" else "audio-add"
+            instance.command(arrayOf(cmdName, resolvedPath, "select", track.displayTitle))
+            if (track.type == TrackType.SUBTITLE) {
+                applyCurrentSubtitleOffset()
+            }
+            refreshCachedTracks()
+        }
     }
 
     override fun getTracks(type: TrackType): List<VideoTrackBean> {
-        // TODO: 获取可用的轨道列表
-        // 使用 track-list 属性获取所有轨道，然后按类型过滤
-        return emptyList()
+        return when (type) {
+            TrackType.SUBTITLE -> cachedSubtitleTracks
+            TrackType.AUDIO -> cachedAudioTracks
+            else -> emptyList()
+        }
     }
 
     override fun selectTrack(track: VideoTrackBean) {
-        VideoLog.d("$TAG--selectTrack--> 选择轨道: ${track.id}")
-        
-        // TODO: 选择指定轨道
-        // 对于字幕: sid 属性
-        // 对于音频: aid 属性
+        val instance = mpv ?: return
+        if (!isInitialized || stateTracker.isReleased) {
+            return
+        }
+        val trackId = track.id?.toIntOrNull() ?: return
+        if (trackId <= 0) {
+            return
+        }
+
+        when (track.type) {
+            TrackType.SUBTITLE -> {
+                instance.setPropertyString("sid", trackId.toString())
+                cachedSubtitleTracks = cachedSubtitleTracks.map {
+                    it.copy(selected = it.id == track.id)
+                }
+            }
+
+            TrackType.AUDIO -> {
+                instance.setPropertyString("aid", trackId.toString())
+                cachedAudioTracks = cachedAudioTracks.map {
+                    it.copy(selected = it.id == track.id)
+                }
+            }
+
+            else -> Unit
+        }
     }
 
     override fun deselectTrack(type: TrackType) {
-        VideoLog.d("$TAG--deselectTrack--> 取消选择轨道: $type")
-        
-        // TODO: 取消选择轨道
-        // 设置 sid 或 aid 为 no
+        val instance = mpv ?: return
+        if (!isInitialized || stateTracker.isReleased) {
+            return
+        }
+        when (type) {
+            TrackType.SUBTITLE -> {
+                instance.setPropertyString("sid", "no")
+                cachedSubtitleTracks = cachedSubtitleTracks.map { it.copy(selected = false) }
+            }
+
+            TrackType.AUDIO -> {
+                instance.setPropertyString("aid", "no")
+                cachedAudioTracks = cachedAudioTracks.map { it.copy(selected = false) }
+            }
+
+            else -> Unit
+        }
     }
 
-    /**
-     * 初始化 MPV 事件监听器
-     */
-    private fun initMpvEventListener() {
-        // TODO: 设置 MPV 事件监听
-        // 监听以下事件：
-        // 1. file-loaded: 文件加载完成
-        // 2. playback-restart: 播放开始/恢复
-        // 3. pause: 暂停
-        // 4. end-file: 播放结束
-        // 5. video-reconfig: 视频尺寸改变
-        // 6. duration: 获取到时长
-        // 7. seek: 跳转完成
-        // 8. error: 播放错误
+    private fun refreshCachedTracks() {
+        val instance = mpv ?: return
+        if (!isInitialized || stateTracker.isReleased) {
+            return
+        }
+        val count = instance.getPropertyInt("track-list/count") ?: 0
+        if (count <= 0) {
+            cachedSubtitleTracks = emptyList()
+            cachedAudioTracks = emptyList()
+            return
+        }
+
+        val rawTracks = ArrayList<MpvRawTrack>(count)
+        for (i in 0 until count) {
+            val type = instance.getPropertyString("track-list/$i/type") ?: continue
+            if (type != "sub" && type != "audio") {
+                continue
+            }
+            val id = instance.getPropertyInt("track-list/$i/id") ?: continue
+            rawTracks.add(
+                MpvRawTrack(
+                    id = id,
+                    type = type,
+                    title = instance.getPropertyString("track-list/$i/title"),
+                    lang = instance.getPropertyString("track-list/$i/lang"),
+                    codec = instance.getPropertyString("track-list/$i/codec"),
+                    selected = instance.getPropertyBoolean("track-list/$i/selected") ?: false,
+                    external = instance.getPropertyBoolean("track-list/$i/external") ?: false,
+                    externalFilename = instance.getPropertyString("track-list/$i/external-filename"),
+                    isDefault = instance.getPropertyBoolean("track-list/$i/default") ?: false,
+                    isForced = instance.getPropertyBoolean("track-list/$i/forced") ?: false
+                )
+            )
+        }
+
+        val allBeans = MpvTrackParser.toTrackBeans(rawTracks)
+        cachedSubtitleTracks = allBeans.filter { it.type == TrackType.SUBTITLE }
+        cachedAudioTracks = allBeans.filter { it.type == TrackType.AUDIO }
     }
 
-    /**
-     * 处理 MPV 事件
-     */
-    private fun handleMpvEvent(event: Any) {
-        // TODO: 根据事件类型调用对应的 mPlayerEventListener 方法
-        when (event) {
-            // 示例事件处理
-            /*
-            is FileLoadedEvent -> {
-                mPlayerEventListener.onPrepared()
+    private fun refreshVideoSize() {
+        val instance = mpv ?: return
+        if (!isInitialized || stateTracker.isReleased) {
+            return
+        }
+        val w = instance.getPropertyInt("dwidth")
+            ?.takeIf { it > 0 }
+            ?: instance.getPropertyInt("video-params/w")
+            ?: 0
+        val h = instance.getPropertyInt("dheight")
+            ?.takeIf { it > 0 }
+            ?: instance.getPropertyInt("video-params/h")
+            ?: 0
+        if (w > 0 && h > 0 && (w != videoWidth || h != videoHeight)) {
+            videoWidth = w
+            videoHeight = h
+            notifyVideoSizeIfValid()
+        }
+    }
+
+    private fun notifyVideoSizeIfValid() {
+        val w = videoWidth
+        val h = videoHeight
+        if (w > 0 && h > 0) {
+            postToMain {
+                mPlayerEventListener.onVideoSizeChange(w, h)
             }
-            is PlaybackRestartEvent -> {
-                isPlayingState = true
-                mPlayerEventListener.onInfo(PlayerConstant.MEDIA_INFO_VIDEO_RENDERING_START, 0)
-            }
-            is EndFileEvent -> {
-                if (!event.isError) {
-                    mPlayerEventListener.onCompletion()
-                } else {
-                    mPlayerEventListener.onError(RuntimeException("播放错误"))
+        }
+    }
+
+    private fun applyCurrentSubtitleOffset() {
+        setSubtitleOffset(PlayerInitializer.Subtitle.offsetPosition)
+    }
+
+    private fun updateBufferedPercent() {
+        val durationMs = currentDurationMs
+        if (durationMs <= 0L) {
+            bufferedPercent = 0
+            return
+        }
+        val bufferedMs = (demuxerCacheTimeSec * 1000.0).toLong()
+        bufferedPercent = ((bufferedMs.toDouble() / durationMs) * 100.0).toInt().coerceIn(0, 100)
+    }
+
+    private fun resetMediaMetrics() {
+        currentPositionMs = 0L
+        currentDurationMs = 0L
+        demuxerCacheTimeSec = 0.0
+        bufferedPercent = 0
+        tcpSpeed = 0L
+        videoWidth = 0
+        videoHeight = 0
+    }
+
+    private fun dispatchActions(actions: List<MpvStateAction>) {
+        if (actions.isEmpty()) {
+            return
+        }
+        postToMain {
+            for (action in actions) {
+                when (action) {
+                    MpvStateAction.NotifyPrepared -> {
+                        mPlayerEventListener.onPrepared()
+                    }
+
+                    MpvStateAction.NotifyRenderingStart -> {
+                        mPlayerEventListener.onInfo(
+                            PlayerConstant.MEDIA_INFO_VIDEO_RENDERING_START,
+                            0
+                        )
+                    }
+
+                    is MpvStateAction.NotifyPlayState -> {
+                        mPlayerEventListener.onPlayStateChanged(action.playState)
+                    }
+
+                    MpvStateAction.NotifyBufferingStart -> {
+                        mPlayerEventListener.onInfo(
+                            PlayerConstant.MEDIA_INFO_BUFFERING_START,
+                            0
+                        )
+                    }
+
+                    MpvStateAction.NotifyBufferingEnd -> {
+                        mPlayerEventListener.onInfo(
+                            PlayerConstant.MEDIA_INFO_BUFFERING_END,
+                            0
+                        )
+                    }
+
+                    MpvStateAction.NotifyCompletion -> {
+                        mPlayerEventListener.onCompletion()
+                    }
+
+                    is MpvStateAction.NotifyError -> {
+                        mPlayerEventListener.onError(
+                            RuntimeException("MPV 播放错误 (${action.errorCode})")
+                        )
+                    }
                 }
             }
-            is VideoReconfigEvent -> {
-                mVideoSize.x = event.width
-                mVideoSize.y = event.height
-                mPlayerEventListener.onVideoSizeChange(event.width, event.height)
+        }
+    }
+
+    private fun postToMain(block: () -> Unit) {
+        if (stateTracker.isReleased) {
+            return
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post {
+                if (!stateTracker.isReleased) {
+                    block()
+                }
             }
-            */
         }
     }
 }

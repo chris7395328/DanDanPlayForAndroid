@@ -43,6 +43,10 @@ class WebDavStorageFile(
         return davResource.contentLength
     }
 
+    override fun fileModifiedTime(): Long {
+        return davResource.modified?.time ?: davResource.creation?.time ?: 0L
+    }
+
     override fun clone(): StorageFile {
         return WebDavStorageFile(
             davResource,

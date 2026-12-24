@@ -111,4 +111,9 @@ interface InterVideoPlayer : InterVideoTrack {
      * 更新字幕偏移时间
      */
     fun updateSubtitleOffsetTime()
+
+    /**
+     * 更新字幕样式
+     */
+    fun updateSubtitleStyle() = Unit
 }

@@ -2,7 +2,8 @@ package com.xyoye.common_component.storage.file.impl
 
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
-import com.xyoye.common_component.extension.fileNameAndMineType
+import com.xyoye.common_component.extension.DocumentFileInfo
+import com.xyoye.common_component.extension.fileMetadata
 import com.xyoye.common_component.storage.file.AbstractStorageFile
 import com.xyoye.common_component.storage.file.StorageFile
 import com.xyoye.common_component.storage.impl.DocumentFileStorage
@@ -14,13 +15,13 @@ import com.xyoye.common_component.storage.impl.DocumentFileStorage
 class DocumentStorageFile(
     private val documentFile: DocumentFile,
     storage: DocumentFileStorage,
-    fileNameAndMimeType: Pair<String, String>? = null
+    fileMetadata: DocumentFileInfo? = null
 ) : AbstractStorageFile(storage) {
 
-    //查询文件名与文件类型
-    //自定义只查询一次，如果使用DocumentFile的方法，会执行两次查询
-    private val mFileNameAndMimeType = fileNameAndMimeType
-        ?: documentFile.fileNameAndMineType()
+    //查询文件名、文件类型与修改时间
+    //自定义只查询一次，避免多次访问 ContentResolver
+    private val mFileMetadata = fileMetadata
+        ?: documentFile.fileMetadata()
 
     private val mFileLength = documentFile.length()
 
@@ -54,15 +55,19 @@ class DocumentStorageFile(
     }
 
     override fun isDirectory(): Boolean {
-        return mFileNameAndMimeType.second == DocumentsContract.Document.MIME_TYPE_DIR
+        return mFileMetadata.mimeType == DocumentsContract.Document.MIME_TYPE_DIR
     }
 
     override fun fileName(): String {
-        return mFileNameAndMimeType.first
+        return mFileMetadata.fileName
     }
 
     override fun fileLength(): Long {
         return mFileLength
+    }
+
+    override fun fileModifiedTime(): Long {
+        return mFileMetadata.lastModified
     }
 
     override fun canRead(): Boolean {
@@ -73,7 +78,7 @@ class DocumentStorageFile(
         return DocumentStorageFile(
             documentFile,
             storage as DocumentFileStorage,
-            mFileNameAndMimeType
+            mFileMetadata
         ).also { it.playHistory = playHistory }
     }
 }
