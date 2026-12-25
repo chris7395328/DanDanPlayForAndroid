@@ -120,6 +120,9 @@ class MpvVideoPlayer(private val mContext: Context) : AbstractVideoPlayer() {
     @Volatile
     private var dataSourceHeaders: Map<String, String>? = null
 
+    @Volatile
+    private var lastErrorLog: String? = null
+
     private val pendingExternalTracks = mutableListOf<PendingExternalTrack>()
     private val attachedExternalPaths = mutableSetOf<String>()
 
@@ -245,8 +248,12 @@ class MpvVideoPlayer(private val mContext: Context) : AbstractVideoPlayer() {
             if (stateTracker.isReleased) {
                 return
             }
-            val msg = "$TAG [$prefix] ${text.trimEnd()}"
+            val cleanText = text.trimEnd()
+            val msg = "$TAG [$prefix] $cleanText"
             if (level <= MPVLib.MpvLogLevel.MPV_LOG_LEVEL_ERROR) {
+                if (cleanText.isNotBlank()) {
+                    lastErrorLog = "[$prefix] ${cleanText.trim()}"
+                }
                 VideoLog.e(msg)
             } else {
                 VideoLog.d(msg)
@@ -287,10 +294,9 @@ class MpvVideoPlayer(private val mContext: Context) : AbstractVideoPlayer() {
         mpv = instance
         setOptions()
         instance.addObserver(eventObserver)
-        if (PlayerInitializer.isPrintLog) {
-            instance.addLogObserver(logObserver)
-            instance.requestLogMessages("warn")
-        }
+        // Always capture error logs so playback error dialogs can report the real root cause.
+        instance.addLogObserver(logObserver)
+        instance.requestLogMessages(if (PlayerInitializer.isPrintLog) "warn" else "error")
 
         try {
             instance.init()
@@ -318,6 +324,8 @@ class MpvVideoPlayer(private val mContext: Context) : AbstractVideoPlayer() {
         // Core & config isolation
         instance.setOptionString("config", "no")
         instance.setOptionString("config-dir", fontConfig.configDir.absolutePath)
+        instance.setOptionString("gpu-shader-cache-dir", mContext.cacheDir.absolutePath)
+        instance.setOptionString("icc-cache-dir", mContext.cacheDir.absolutePath)
 
         // Start with vo=null until a valid Surface is attached to avoid EGL init errors.
         instance.setOptionString("vo", "null")
@@ -354,7 +362,9 @@ class MpvVideoPlayer(private val mContext: Context) : AbstractVideoPlayer() {
         instance.setOptionString("save-position-on-quit", "no")
         instance.setOptionString("ytdl", "no")
 
-        // Network & WebDAV caching (libmpv 1.1.0 ships no Android CA bundle for mbedTLS)
+        // Network & WebDAV caching: use FFmpeg stream_lavf instead of mpv 0.42's stream_curl
+        // to avoid regressions on Android WebDAV/HTTPS (unescaped URLs, retries, mbedTLS CA options).
+        instance.setOptionString("curl-enabled", "no")
         instance.setOptionString("cache", "yes")
         instance.setOptionString("demuxer-max-bytes", "64MiB")
         instance.setOptionString("demuxer-max-back-bytes", "32MiB")
@@ -442,6 +452,7 @@ class MpvVideoPlayer(private val mContext: Context) : AbstractVideoPlayer() {
                 isVideoDisabledForBackground = false
                 instance.setPropertyString("vid", "auto")
             }
+            instance.setOptionString("force-window", "yes")
             instance.setPropertyString("vo", configuredVo)
             applyScreenScaleInternal(instance, currentScreenScale)
             instance.setPropertyInt("video-rotate", currentVideoRotation)
@@ -466,6 +477,7 @@ class MpvVideoPlayer(private val mContext: Context) : AbstractVideoPlayer() {
                     isVideoDisabledForBackground = false
                     instance.setPropertyString("vid", "auto")
                 }
+                instance.setOptionString("force-window", "yes")
                 instance.setPropertyString("vo", configuredVo)
                 applyScreenScaleInternal(instance, currentScreenScale)
                 instance.setPropertyInt("video-rotate", currentVideoRotation)
@@ -487,6 +499,7 @@ class MpvVideoPlayer(private val mContext: Context) : AbstractVideoPlayer() {
             // Disable VO before detaching the ANativeWindow to avoid EGL hangs or crashes.
             if (isInitialized) {
                 instance.setPropertyString("vo", "null")
+                instance.setOptionString("force-window", "no")
                 instance.detachSurface()
             }
         }
@@ -505,6 +518,7 @@ class MpvVideoPlayer(private val mContext: Context) : AbstractVideoPlayer() {
             if (currentSurface != null) {
                 currentSurface = null
                 instance.setPropertyString("vo", "null")
+                instance.setOptionString("force-window", "no")
                 instance.detachSurface()
             }
         }
@@ -522,6 +536,7 @@ class MpvVideoPlayer(private val mContext: Context) : AbstractVideoPlayer() {
                     isVideoDisabledForBackground = false
                     instance.setPropertyString("vid", "auto")
                 }
+                instance.setOptionString("force-window", "yes")
                 instance.setPropertyString("vo", configuredVo)
                 if (surfaceWidth > 0 && surfaceHeight > 0) {
                     instance.setPropertyString(
@@ -580,14 +595,19 @@ class MpvVideoPlayer(private val mContext: Context) : AbstractVideoPlayer() {
         }
 
         resetMediaMetrics()
+        lastErrorLog = null
         stateTracker.resetForNewMedia()
         isFileLoaded = false
         val generation = ++mediaGeneration
 
         // Apply per-source HTTP headers (e.g. WebDAV Basic Auth, User-Agent, Cookie)
-        val (userAgent, headerFields) = MpvOptionHelper.formatHttpHeaders(dataSourceHeaders)
-        instance.setPropertyString("user-agent", userAgent ?: "libmpv")
-        instance.setPropertyString("http-header-fields", headerFields ?: "")
+        // Use change-list instead of setPropertyString so mpv never injects empty entries or misparses values.
+        val httpHeaders = MpvOptionHelper.formatHttpHeaders(dataSourceHeaders)
+        instance.setPropertyString("user-agent", httpHeaders.userAgent ?: "libmpv")
+        instance.command(arrayOf("change-list", "http-header-fields", "clr", ""))
+        for (field in httpHeaders.headerFields) {
+            instance.command(arrayOf("change-list", "http-header-fields", "append", field))
+        }
         instance.setPropertyString("loop-file", if (currentLooping) "inf" else "no")
         instance.setPropertyDouble("speed", currentSpeed.toDouble())
         instance.setPropertyDouble("volume", currentVolumePercent)
@@ -669,6 +689,7 @@ class MpvVideoPlayer(private val mContext: Context) : AbstractVideoPlayer() {
                 instance.removeLogObserver(logObserver)
                 if (currentSurface != null && isInitialized) {
                     instance.setPropertyString("vo", "null")
+                    instance.setOptionString("force-window", "no")
                     instance.detachSurface()
                 }
                 currentSurface = null
@@ -1033,13 +1054,29 @@ class MpvVideoPlayer(private val mContext: Context) : AbstractVideoPlayer() {
                     }
 
                     is MpvStateAction.NotifyError -> {
-                        mPlayerEventListener.onError(
-                            RuntimeException("MPV 播放错误 (${action.errorCode})")
-                        )
+                        val base = "MPV 播放错误 (${formatMpvError(action.errorCode)})"
+                        val detail = lastErrorLog?.takeIf { it.isNotBlank() }
+                        val message = if (detail != null) "$base: $detail" else base
+                        mPlayerEventListener.onError(RuntimeException(message))
                     }
                 }
             }
         }
+    }
+
+    private fun formatMpvError(errorCode: Int): String {
+        val label = when (errorCode) {
+            MPVLib.MpvError.MPV_ERROR_LOADING_FAILED -> "LOADING_FAILED"
+            MPVLib.MpvError.MPV_ERROR_AO_INIT_FAILED -> "AO_INIT_FAILED"
+            MPVLib.MpvError.MPV_ERROR_VO_INIT_FAILED -> "VO_INIT_FAILED"
+            MPVLib.MpvError.MPV_ERROR_NOTHING_TO_PLAY -> "NOTHING_TO_PLAY"
+            MPVLib.MpvError.MPV_ERROR_UNKNOWN_FORMAT -> "UNKNOWN_FORMAT"
+            MPVLib.MpvError.MPV_ERROR_UNSUPPORTED -> "UNSUPPORTED"
+            MPVLib.MpvError.MPV_ERROR_INVALID_PARAMETER -> "INVALID_PARAMETER"
+            MPVLib.MpvError.MPV_ERROR_GENERIC -> "GENERIC"
+            else -> "ERROR"
+        }
+        return "$label / $errorCode"
     }
 
     private fun postToMain(block: () -> Unit) {

@@ -9,46 +9,49 @@ data class MpvScaleConfig(
     val videoUnscaled: String
 )
 
+data class MpvHttpHeaders(
+    val userAgent: String?,
+    val headerFields: List<String>
+)
+
 /**
  * Helper utilities for formatting MPV HTTP options and mapping screen scale enums.
  */
 object MpvOptionHelper {
 
     /**
-     * Splits HTTP headers into (userAgent, httpHeaderFields).
+     * Splits HTTP headers into (userAgent, headerFields).
      *
-     * Remaining headers are encoded using MPV's length-prefixed list syntax
-     * (`%<utf8ByteLen>%Key: Value`) joined by commas so commas/colons inside
-     * header values (e.g. Cookie, Authorization) cannot break parsing.
+     * Returned header entries are plain `"Key: Value"` strings with CR/LF stripped,
+     * intended to be appended via mpv's `change-list http-header-fields append <entry>`
+     * command (which treats each element verbatim without comma splitting or `%len%` quoting).
      */
-    fun formatHttpHeaders(headers: Map<String, String>?): Pair<String?, String?> {
+    fun formatHttpHeaders(headers: Map<String, String>?): MpvHttpHeaders {
         if (headers.isNullOrEmpty()) {
-            return null to null
+            return MpvHttpHeaders(userAgent = null, headerFields = emptyList())
         }
 
         var userAgent: String? = null
         val formattedFields = mutableListOf<String>()
 
         for ((rawKey, rawValue) in headers) {
-            val key = rawKey.trim()
+            val key = sanitizeHeaderPart(rawKey).trim()
             if (key.isEmpty()) {
                 continue
             }
+            val value = sanitizeHeaderPart(rawValue).trim()
             if (key.equals("User-Agent", ignoreCase = true)) {
-                userAgent = rawValue
+                userAgent = value
             } else {
-                val entry = "$key: $rawValue"
-                val byteLength = entry.toByteArray(Charsets.UTF_8).size
-                formattedFields.add("%$byteLength%$entry")
+                formattedFields.add("$key: $value")
             }
         }
 
-        val headerFieldsValue = if (formattedFields.isEmpty()) {
-            null
-        } else {
-            formattedFields.joinToString(",")
-        }
-        return userAgent to headerFieldsValue
+        return MpvHttpHeaders(userAgent = userAgent, headerFields = formattedFields)
+    }
+
+    private fun sanitizeHeaderPart(value: String): String {
+        return value.replace("\r", "").replace("\n", "")
     }
 
     /**

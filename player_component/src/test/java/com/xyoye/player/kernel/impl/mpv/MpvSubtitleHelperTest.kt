@@ -85,23 +85,24 @@ class MpvSubtitleHelperTest {
     }
 
     @Test
-    fun formatHttpHeadersSplitsUserAgentAndUsesLengthPrefixFraming() {
-        val (emptyUa, emptyFields) = MpvOptionHelper.formatHttpHeaders(emptyMap())
-        assertNull(emptyUa)
-        assertNull(emptyFields)
+    fun formatHttpHeadersSplitsUserAgentAndReturnsCleanFieldList() {
+        val emptyHeaders = MpvOptionHelper.formatHttpHeaders(emptyMap())
+        assertNull(emptyHeaders.userAgent)
+        assertTrue(emptyHeaders.headerFields.isEmpty())
 
         val headers = linkedMapOf(
-            "User-Agent" to "DanDanPlay/4.1.4",
-            "Authorization" to "Basic abc123==",
+            "User-Agent" to "DanDanPlay/4.1.7\r\n",
+            "Authorization" to "Basic abc123==\r\n",
             "Cookie" to "a=1, b=2; c=3"
         )
-        val (ua, fields) = MpvOptionHelper.formatHttpHeaders(headers)
-        assertEquals("DanDanPlay/4.1.4", ua)
-        val authEntry = "Authorization: Basic abc123=="
-        val cookieEntry = "Cookie: a=1, b=2; c=3"
+        val result = MpvOptionHelper.formatHttpHeaders(headers)
+        assertEquals("DanDanPlay/4.1.7", result.userAgent)
         assertEquals(
-            "%${authEntry.toByteArray(Charsets.UTF_8).size}%$authEntry,%${cookieEntry.toByteArray(Charsets.UTF_8).size}%$cookieEntry",
-            fields
+            listOf(
+                "Authorization: Basic abc123==",
+                "Cookie: a=1, b=2; c=3"
+            ),
+            result.headerFields
         )
     }
 

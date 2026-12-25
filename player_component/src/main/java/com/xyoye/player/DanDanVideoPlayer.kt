@@ -73,6 +73,11 @@ class DanDanVideoPlayer(
     //当前视图缩放类型
     private var mScreenScale = PlayerInitializer.screenScale
 
+    //最近一次播放错误信息
+    private var mLastErrorMessage: String? = null
+
+    fun getLastErrorMessage(): String? = mLastErrorMessage
+
     init {
         val audioManager = context.applicationContext
             .getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -204,6 +209,7 @@ class DanDanVideoPlayer(
     }
 
     override fun onError(e: Exception?) {
+        mLastErrorMessage = e?.message?.trim()?.takeIf { it.isNotEmpty() }
         setPlayState(PlayState.STATE_ERROR)
         keepScreenOn = false
     }
@@ -277,6 +283,7 @@ class DanDanVideoPlayer(
     }
 
     private fun startPrepare(): Boolean {
+        mLastErrorMessage = null
         return if (videoSource.getVideoUrl().isNotEmpty()) {
             mVideoPlayer.setDataSource(videoSource.getVideoUrl(), videoSource.getHttpHeader())
             mVideoPlayer.prepareAsync()
@@ -358,6 +365,7 @@ class DanDanVideoPlayer(
             //取消音频焦点
             mAudioFocusHelper.abandonFocus()
             //重置播放状态
+            mLastErrorMessage = null
             setPlayState(PlayState.STATE_IDLE)
         }
     }

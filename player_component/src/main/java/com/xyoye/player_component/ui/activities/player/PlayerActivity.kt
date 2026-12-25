@@ -450,11 +450,17 @@ private fun updatePlayer(source: BaseVideoSource) {
         val source = videoSource
         val isTorrentSource = source?.getMediaType() == MediaType.MAGNET_LINK
 
-        val tips = if (source is StorageVideoSource && isTorrentSource) {
+        val baseTips = if (source is StorageVideoSource && isTorrentSource) {
             val taskLog = PlayTaskBridge.getTaskLog(source.getPlayTaskId())
             "播放失败，资源已失效或暂时无法访问，请尝试切换资源$taskLog"
         } else {
             "播放失败，请尝试更改播放器设置，或者切换其它播放内核"
+        }
+        val errorDetail = danDanPlayer.getLastErrorMessage()
+        val tips = if (!errorDetail.isNullOrEmpty()) {
+            "$baseTips\n\n错误详情：$errorDetail"
+        } else {
+            baseTips
         }
 
         val builder = AlertDialog.Builder(this@PlayerActivity)
@@ -465,16 +471,13 @@ private fun updatePlayer(source: BaseVideoSource) {
                 dialog.dismiss()
                 this@PlayerActivity.finish()
             }
-
-        if (isTorrentSource) {
-            builder.setPositiveButton("播放器设置") { dialog, _ ->
+            .setPositiveButton("播放器设置") { dialog, _ ->
                 dialog.dismiss()
                 ARouter.getInstance()
                     .build(RouteTable.User.SettingPlayer)
                     .navigation()
                 this@PlayerActivity.finish()
             }
-        }
 
         builder.create().show()
     }
