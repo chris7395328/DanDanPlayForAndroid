@@ -15,13 +15,22 @@ class SignatureInterceptor : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val oldRequest = chain.request()
-        val newRequest = oldRequest.newBuilder()
+        // 非官方签名包无法从 libsecurity.so 获取官方签名，跳过以避免空指针及污染开发者凭证请求头
+        if (SecurityHelper.getInstance().isOfficialApplication != true) {
+            return chain.proceed(oldRequest)
+        }
 
-        SecurityHelper.getInstance().getSignatureMap(
+        val signatureMap = SecurityHelper.getInstance().getSignatureMap(
             oldRequest.url.encodedPath,
             BaseApplication.getAppContext()
-        ).forEach {
-            newRequest.addHeader(it.key, it.value ?: "")
+        )
+        if (signatureMap.isNullOrEmpty()) {
+            return chain.proceed(oldRequest)
+        }
+
+        val newRequest = oldRequest.newBuilder()
+        signatureMap.forEach {
+            newRequest.header(it.key, it.value ?: "")
         }
 
         return chain.proceed(newRequest.build())

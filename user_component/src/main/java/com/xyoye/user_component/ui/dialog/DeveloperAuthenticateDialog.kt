@@ -57,8 +57,8 @@ class DeveloperAuthenticateDialog(
      * 开发者认证
      */
     private fun checkAuthenticate() {
-        val appId = binding.inputAppId.text.toString()
-        val appSecret = binding.inputAppSecret.text.toString()
+        val appId = binding.inputAppId.text.toString().trim()
+        val appSecret = binding.inputAppSecret.text.toString().trim()
 
         if (appId.isEmpty() || appSecret.isEmpty()) {
             ToastCenter.showWarning("请输入AppId和AppSecret")
@@ -67,17 +67,51 @@ class DeveloperAuthenticateDialog(
 
         SupervisorScope.IO.launch {
             loading(true)
-            val result = UserRepository.checkAuthenticate(appId, appSecret).getOrNull()
+            val checkResult = UserRepository.checkAuthenticate(appId, appSecret)
             loading(false)
-            if (result != null && result.code() == 200) {
-                authenticateSuccess(appId, appSecret)
+
+            val response = checkResult.getOrNull()
+            if (response != null) {
+                val code = response.code()
+                val errorHeader = response.headers()["X-Error-Message"]?.trim()
+                response.body()?.close()
+                response.errorBody()?.close()
+
+                withContext(Dispatchers.Main) {
+                    when (code) {
+                        200 -> authenticateSuccess(appId, appSecret)
+                        403 -> ToastCenter.showError(mapForbiddenMessage(errorHeader))
+                        else -> {
+                            val suffix = if (!errorHeader.isNullOrEmpty()) "（$errorHeader）" else ""
+                            ToastCenter.showError("认证失败，服务端返回 $code$suffix")
+                        }
+                    }
+                }
                 return@launch
             }
 
-            if (result?.code() == 403) {
-                ToastCenter.showError("认证失败，凭证不被允许访问")
+            val reason = checkResult.exceptionOrNull()?.message?.trim()
+            withContext(Dispatchers.Main) {
+                if (!reason.isNullOrEmpty()) {
+                    ToastCenter.showError("认证异常：$reason")
+                } else {
+                    ToastCenter.showError("认证过程中发生意外，请稍后重试")
+                }
+            }
+        }
+    }
+
+    private fun mapForbiddenMessage(errorHeader: String?): String {
+        return when (errorHeader) {
+            "Invalid Timestamp" -> "设备时间偏差过大，请校准系统时间"
+            "Invalid AppId" -> "AppId 或 AppSecret 无效"
+            "Invalid AppSecret" -> "AppSecret 无效"
+            "Invalid Signature" -> "签名校验失败，请检查 AppId 和 AppSecret"
+            "Missing Authentication Headers" -> "缺少认证请求头"
+            else -> if (!errorHeader.isNullOrEmpty()) {
+                "认证失败：$errorHeader"
             } else {
-                ToastCenter.showError("认证过程中发生意外，请稍后重试")
+                "认证失败，凭证不被允许访问"
             }
         }
     }

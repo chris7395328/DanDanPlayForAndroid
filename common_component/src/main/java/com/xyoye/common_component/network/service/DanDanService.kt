@@ -120,10 +120,9 @@ interface DanDanService {
     @POST("/api/v2/playhistory")
     suspend fun addPlayHistory(@Body body: RequestBody): CommonJsonData
 
-    @GET("api/v2/login/renew")
+    @GET("api/v2/homepage/banner")
     suspend fun checkAuthenticate(
         @Header(DeveloperCertificateInterceptor.HEADER_APP_ID) appId: String,
-        @Header(DeveloperCertificateInterceptor.HEADER_APP_SECRET) appSecret: String,
-        @Header("X-Auth") authMode: Int
+        @Header(DeveloperCertificateInterceptor.HEADER_APP_SECRET) appSecret: String
     ): Response<ResponseBody>
 }

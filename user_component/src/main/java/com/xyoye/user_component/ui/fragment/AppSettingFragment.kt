@@ -1,8 +1,6 @@
 package com.xyoye.user_component.ui.fragment
 
-import android.net.Uri
 import android.os.Bundle
-import android.text.TextUtils
 import android.view.View
 import androidx.preference.EditTextPreference
 import androidx.preference.Preference
@@ -13,6 +11,7 @@ import com.alibaba.android.arouter.launcher.ARouter
 import com.xyoye.common_component.config.AppConfig
 import com.xyoye.common_component.config.RouteTable
 import com.xyoye.common_component.network.config.Api
+import com.xyoye.common_component.network.helper.BackupDomainInterceptor
 import com.xyoye.common_component.utils.AppUtils
 import com.xyoye.common_component.weight.ToastCenter
 import com.xyoye.user_component.R
@@ -82,39 +81,19 @@ class AppSettingFragment : PreferenceFragmentCompat() {
         backupDomainAddress?.apply {
             summary = AppConfig.getBackupDomain()
             setOnPreferenceChangeListener { _, newValue ->
-                val newAddress = newValue as String
-                if (checkDomainUrl(newAddress)) {
-                    summary = newAddress
-                    return@setOnPreferenceChangeListener true
+                val newAddress = (newValue as? String)?.trim().orEmpty()
+                val errorMessage = BackupDomainInterceptor.validateBackupDomain(newAddress)
+                if (errorMessage != null) {
+                    ToastCenter.showError(errorMessage)
+                    return@setOnPreferenceChangeListener false
                 }
-                return@setOnPreferenceChangeListener false
+                summary = newAddress
+                return@setOnPreferenceChangeListener true
             }
         }
 
         super.onViewCreated(view, savedInstanceState)
     }
-
-    private fun checkDomainUrl(url: String): Boolean {
-        if (TextUtils.isEmpty(url)) {
-            ToastCenter.showError("地址保存失败，地址为空")
-            return false
-        }
-        val uri = Uri.parse(url)
-        if (TextUtils.isEmpty(uri.scheme)) {
-            ToastCenter.showError("地址保存失败，协议错误")
-            return false
-        }
-        if (TextUtils.isEmpty(uri.host)) {
-            ToastCenter.showError("地址保存失败，域名错误")
-            return false
-        }
-        if (uri.port == -1) {
-            ToastCenter.showError("地址保存失败，端口错误")
-            return false
-        }
-        return true
-    }
-
 
     inner class AppSettingDataStore : PreferenceDataStore() {
         override fun getBoolean(key: String?, defValue: Boolean): Boolean {
@@ -143,7 +122,10 @@ class AppSettingFragment : PreferenceFragmentCompat() {
 
         override fun putString(key: String?, value: String?) {
             when (key) {
-                "backup_domain_address" -> AppConfig.putBackupDomain(value ?: Api.DAN_DAN_SPARE)
+                "backup_domain_address" -> {
+                    val sanitized = value?.trim()?.takeIf { it.isNotEmpty() } ?: Api.DAN_DAN_SPARE
+                    AppConfig.putBackupDomain(sanitized)
+                }
                 else -> super.putString(key, value)
             }
         }
