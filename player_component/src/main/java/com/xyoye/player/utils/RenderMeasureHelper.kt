@@ -52,8 +52,7 @@ class RenderMeasureHelper {
                 }
             }
             VideoScreenScale.SCREEN_SCALE_MATCH_PARENT -> {
-                width = widthSpec
-                height = heightSpec
+                // Keep width and height extracted via View.MeasureSpec.getSize(...)
             }
             VideoScreenScale.SCREEN_SCALE_CENTER_CROP -> {
                 if (mVideoWidth * height > width * mVideoHeight) {

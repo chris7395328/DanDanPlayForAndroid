@@ -82,6 +82,7 @@ object Dependencies {
 
     object Ass {
         const val ass_media = "io.github.peerless2012:ass-media:0.5.1"
+        const val ass_kt = "io.github.peerless2012:ass-kt:0.5.1"
     }
 
     object Danmaku {

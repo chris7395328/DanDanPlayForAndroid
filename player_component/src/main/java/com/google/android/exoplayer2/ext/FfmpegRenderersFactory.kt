@@ -1,6 +1,7 @@
 package com.google.android.exoplayer2.ext
 
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -19,7 +20,11 @@ import java.util.*
 open class FfmpegRenderersFactory(context: Context) : DefaultRenderersFactory(context) {
 
     init {
-        setExtensionRendererMode(EXTENSION_RENDERER_MODE_PREFER)
+        setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON)
+        setEnableDecoderFallback(true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            forceEnableMediaCodecAsynchronousQueueing()
+        }
     }
 
     override fun buildAudioRenderers(
@@ -32,7 +37,6 @@ open class FfmpegRenderersFactory(context: Context) : DefaultRenderersFactory(co
         eventListener: AudioRendererEventListener,
         out: ArrayList<Renderer>
     ) {
-        out.add(FfmpegAudioRenderer(eventHandler, eventListener, audioSink))
         super.buildAudioRenderers(
             context,
             extensionRendererMode,
@@ -43,5 +47,6 @@ open class FfmpegRenderersFactory(context: Context) : DefaultRenderersFactory(co
             eventListener,
             out
         )
+        out.add(FfmpegAudioRenderer(eventHandler, eventListener, audioSink))
     }
 }

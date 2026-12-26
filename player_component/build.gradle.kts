@@ -68,6 +68,7 @@ dependencies {
     implementation(Dependencies.Google.media3_effect)
     implementation(Dependencies.Google.media3_datasource)
     implementation(Dependencies.Ass.ass_media)
+    implementation(Dependencies.Ass.ass_kt)
     implementation(Dependencies.Danmaku.akdanmaku)
 
     implementation(Dependencies.VLC.vlc)

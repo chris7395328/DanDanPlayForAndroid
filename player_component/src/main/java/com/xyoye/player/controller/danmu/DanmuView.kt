@@ -126,31 +126,38 @@ class DanmuView(
             val newH = bottom - top
             val oldW = oldRight - oldLeft
             val oldH = oldBottom - oldTop
-            if (newW > 0 && newH > 0 && (newW != oldW || newH != oldH)) {
-                post {
-                    updateAutoMaxCount(newH)
-                    updateDanmuTopMargin()
-                    if (!mDanmuLoaded) {
-                        return@post
-                    }
-                    val newPart = resolveEffectiveScreenPart()
-                    val newRolling = computeRollingDurationMs(newW)
-                    val screenChanged = abs(newPart - mDanmakuConfig.screenPart) > 0.001f
-                    val rollingChanged = newRolling != mDanmakuConfig.rollingDurationMs
-                    if (screenChanged || rollingChanged) {
-                        updateConfig { config ->
-                            config.copy(
-                                screenPart = newPart,
-                                rollingDurationMs = newRolling
-                            ).apply {
-                                if (screenChanged) {
-                                    updateRetainer()
-                                    updateVisibility()
+            if (newW > 0 && newH > 0) {
+                if (newW != oldW || newH != oldH) {
+                    post {
+                        updateAutoMaxCount(newH)
+                        updateDanmuTopMargin()
+                        if (!mDanmuLoaded) {
+                            return@post
+                        }
+                        val newPart = resolveEffectiveScreenPart()
+                        val newRolling = computeRollingDurationMs(newW)
+                        val screenChanged = abs(newPart - mDanmakuConfig.screenPart) > 0.001f
+                        val rollingChanged = newRolling != mDanmakuConfig.rollingDurationMs
+                        if (screenChanged || rollingChanged) {
+                            updateConfig { config ->
+                                config.copy(
+                                    screenPart = newPart,
+                                    rollingDurationMs = newRolling
+                                ).apply {
+                                    if (screenChanged) {
+                                        updateRetainer()
+                                        updateVisibility()
+                                    }
+                                    updateLayout()
                                 }
-                                updateLayout()
                             }
                         }
+                        ensureDanmuSpeedSynced(newW)
                     }
+                } else if (mDanmuLoaded) {
+                    // AkDanmaku's onLayout() calls updateViewportState() before this listener fires
+                    // and can overwrite rollingDurationMs in-place even when dimensions are unchanged.
+                    ensureDanmuSpeedSynced(newW)
                 }
             }
         }
@@ -213,6 +220,7 @@ class DanmuView(
             PlayState.STATE_PLAYING,
             PlayState.STATE_BUFFERING_PLAYING -> {
                 if (mDanmuLoaded) {
+                    ensureDanmuSpeedSynced()
                     val hasPendingSeek = mSeekPosition != INVALID_VALUE
                     applyPendingSeek()
                     if (mWasBuffering && !hasPendingSeek && this::mControlWrapper.isInitialized) {
@@ -261,6 +269,7 @@ class DanmuView(
         if (!mDanmuLoaded || !this::mControlWrapper.isInitialized || !mControlWrapper.isPlaying()) {
             return
         }
+        ensureDanmuSpeedSynced()
         val player = mDanmakuPlayer ?: return
         val now = SystemClock.elapsedRealtime()
         val targetMs = DanmuSyncHelper.resolveTargetTimeMs(position, PlayerInitializer.Danmu.offsetPosition)
@@ -366,12 +375,11 @@ class DanmuView(
     }
 
     private fun initAndStartPlayer(items: List<DanmakuItemData>) {
-        if (this::mControlWrapper.isInitialized) {
-            val speed = mControlWrapper.getSpeed()
-            mPlaybackSpeed = if (speed.isFinite() && speed > 0f) speed else 1f
-        } else {
-            mPlaybackSpeed = 1f
-        }
+        val controllerSpeed = if (this::mControlWrapper.isInitialized) mControlWrapper.getSpeed() else null
+        mPlaybackSpeed = DanmuSyncHelper.resolveEffectivePlaybackSpeed(
+            controllerSpeed = controllerSpeed,
+            savedSpeed = PlayerInitializer.Player.videoSpeed
+        )
 
         syncAllSettingsToEngine()
         updateDanmuTopMargin()
@@ -385,11 +393,17 @@ class DanmuView(
         mDanmakuPlayer = player
         player.bindView(akDanmakuView)
         player.updateData(items)
-        player.start(mDanmakuConfig)
+        // Pass a defensive copy so AkDanmaku's in-place viewport mutations cannot corrupt mDanmakuConfig.
+        player.start(mDanmakuConfig.copy())
         mDanmuLoaded = true
 
         val clockSpeed = DanmuSyncHelper.resolveClockSpeed(PlayerInitializer.playerType, mPlaybackSpeed)
         player.updatePlaySpeed(clockSpeed)
+        akDanmakuView.post {
+            if (mDanmuLoaded) {
+                ensureDanmuSpeedSynced()
+            }
+        }
 
         if (this::mControlWrapper.isInitialized) {
             val target = if (mSeekPosition != INVALID_VALUE) {
@@ -433,7 +447,8 @@ class DanmuView(
     private fun updateConfig(transform: (DanmakuConfig) -> DanmakuConfig) {
         val next = transform(mDanmakuConfig.copy())
         mDanmakuConfig = next
-        mDanmakuPlayer?.updateConfig(next)
+        // Pass a defensive copy so AkDanmaku's in-place viewport mutations cannot corrupt mDanmakuConfig.
+        mDanmakuPlayer?.updateConfig(next.copy())
     }
 
     private fun resolveEffectiveScreenPart(): Float {
@@ -505,15 +520,64 @@ class DanmuView(
         }
     }
 
-    fun updateDanmuSpeed() {
+    private fun ensureDanmuSpeedSynced(
+        viewportWidthPx: Int = akDanmakuView.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+    ) {
+        val controllerSpeed = if (this::mControlWrapper.isInitialized) mControlWrapper.getSpeed() else null
+        val effectiveSpeed = DanmuSyncHelper.resolveEffectivePlaybackSpeed(
+            controllerSpeed = controllerSpeed,
+            savedSpeed = mPlaybackSpeed
+        )
         val density = resources.displayMetrics.density.coerceAtLeast(1f)
-        val widthPx = akDanmakuView.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val expectedRolling = DanmuSyncHelper.resolveRollingDurationMs(
+            speedPercent = PlayerInitializer.Danmu.speed,
+            playerType = PlayerInitializer.playerType,
+            playbackSpeed = effectiveSpeed,
+            followVideoSpeed = PlayerInitializer.Danmu.speedFollowVideo,
+            viewportWidthPx = viewportWidthPx,
+            density = density
+        )
+        val expectedFixed = DanmuSyncHelper.resolveFixedDurationMs(
+            playerType = PlayerInitializer.playerType,
+            playbackSpeed = effectiveSpeed,
+            followVideoSpeed = PlayerInitializer.Danmu.speedFollowVideo
+        )
+        val liveConfig = mDanmakuPlayer?.getConfig()
+        val speedChanged = abs(effectiveSpeed - mPlaybackSpeed) > 0.001f
+        val liveClobbered = liveConfig != null && DanmuSyncHelper.needsRollingDurationRestore(
+            actualRollingMs = liveConfig.rollingDurationMs,
+            expectedRollingMs = expectedRolling,
+            actualFixedMs = liveConfig.durationMs,
+            expectedFixedMs = expectedFixed
+        )
+        val localOutOfSync = DanmuSyncHelper.needsRollingDurationRestore(
+            actualRollingMs = mDanmakuConfig.rollingDurationMs,
+            expectedRollingMs = expectedRolling,
+            actualFixedMs = mDanmakuConfig.durationMs,
+            expectedFixedMs = expectedFixed
+        )
+        if (speedChanged || liveClobbered || localOutOfSync) {
+            mPlaybackSpeed = effectiveSpeed
+            updateDanmuSpeed(viewportWidthPx)
+        }
+    }
+
+    fun updateDanmuSpeed(
+        viewportWidthPx: Int = akDanmakuView.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+    ) {
+        if (this::mControlWrapper.isInitialized) {
+            val controllerSpeed = mControlWrapper.getSpeed()
+            if (controllerSpeed.isFinite() && controllerSpeed > 0f) {
+                mPlaybackSpeed = controllerSpeed
+            }
+        }
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
         val rollingMs = DanmuSyncHelper.resolveRollingDurationMs(
             speedPercent = PlayerInitializer.Danmu.speed,
             playerType = PlayerInitializer.playerType,
             playbackSpeed = mPlaybackSpeed,
             followVideoSpeed = PlayerInitializer.Danmu.speedFollowVideo,
-            viewportWidthPx = widthPx,
+            viewportWidthPx = viewportWidthPx,
             density = density
         )
         val fixedMs = DanmuSyncHelper.resolveFixedDurationMs(
@@ -522,6 +586,7 @@ class DanmuView(
             followVideoSpeed = PlayerInitializer.Danmu.speedFollowVideo
         )
         val clockSpeed = DanmuSyncHelper.resolveClockSpeed(PlayerInitializer.playerType, mPlaybackSpeed)
+        mDanmakuPlayer?.updatePlaySpeed(clockSpeed)
         updateConfig { config ->
             config.copy(
                 rollingDurationMs = rollingMs,

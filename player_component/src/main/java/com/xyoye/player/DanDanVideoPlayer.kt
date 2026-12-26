@@ -173,10 +173,13 @@ class DanDanVideoPlayer(
     }
 
     override fun getSpeed(): Float {
-        if (isInPlayState()) {
-            return mVideoPlayer.getSpeed()
+        if (this::mVideoPlayer.isInitialized) {
+            val speed = mVideoPlayer.getSpeed()
+            if (speed.isFinite() && speed > 0f) {
+                return speed
+            }
         }
-        return 1f
+        return PlayerInitializer.Player.videoSpeed.takeIf { it.isFinite() && it > 0f } ?: 1f
     }
 
     override fun getTcpSpeed() = mVideoPlayer.getTcpSpeed()

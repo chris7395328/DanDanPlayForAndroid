@@ -90,29 +90,51 @@ class ExoPlaybackStateMapperTest {
 
     @Test
     fun exoPlaybackConfigTunesBufferAndAssCacheByArchitecture() {
-        val cfg32 = ExoPlaybackConfig.forArchitecture(is64Bit = false)
-        assertEquals(20_000, cfg32.minBufferMs)
-        assertEquals(45_000, cfg32.maxBufferMs)
-        assertEquals(1_500, cfg32.bufferForPlaybackMs)
-        assertEquals(3_500, cfg32.bufferForPlaybackAfterRebufferMs)
-        assertEquals(36 * 1024 * 1024, cfg32.targetBufferBytes)
-        assertEquals(24, cfg32.assCacheSizeMb)
-        assertEquals(4_000, cfg32.assGlyphSize)
-        assertEquals(1280 * 720, cfg32.assMaxRenderPixels)
-        assertEquals(24 * 1024 * 1024, cfg32.maxSingleFontBytes)
-        assertEquals(48L * 1024 * 1024, cfg32.maxTotalFontBytes)
+        val mb = 1024L * 1024L
+        val cfg32Default = ExoPlaybackConfig.forArchitecture(is64Bit = false)
+        assertEquals(20_000, cfg32Default.minBufferMs)
+        assertEquals(45_000, cfg32Default.maxBufferMs)
+        assertEquals(1_500, cfg32Default.bufferForPlaybackMs)
+        assertEquals(3_500, cfg32Default.bufferForPlaybackAfterRebufferMs)
+        assertEquals((48L * mb).toInt(), cfg32Default.targetBufferBytes)
+        assertEquals(24, cfg32Default.assCacheSizeMb)
+        assertEquals(4_000, cfg32Default.assGlyphSize)
+        assertEquals(1280 * 720, cfg32Default.assMaxRenderPixels)
+        assertEquals((40L * mb).toInt(), cfg32Default.maxSingleFontBytes)
+        assertEquals(96L * mb, cfg32Default.maxTotalFontBytes)
 
-        val cfg64 = ExoPlaybackConfig.forArchitecture(is64Bit = true)
-        assertEquals(20_000, cfg64.minBufferMs)
-        assertEquals(45_000, cfg64.maxBufferMs)
-        assertEquals(1_500, cfg64.bufferForPlaybackMs)
-        assertEquals(3_500, cfg64.bufferForPlaybackAfterRebufferMs)
-        assertEquals(64 * 1024 * 1024, cfg64.targetBufferBytes)
-        assertEquals(64, cfg64.assCacheSizeMb)
-        assertEquals(8_000, cfg64.assGlyphSize)
-        assertEquals(1920 * 1080, cfg64.assMaxRenderPixels)
-        assertEquals(48 * 1024 * 1024, cfg64.maxSingleFontBytes)
-        assertEquals(128L * 1024 * 1024, cfg64.maxTotalFontBytes)
+        val cfg32SmallHeap = ExoPlaybackConfig.forArchitecture(is64Bit = false, maxHeapBytes = 128L * mb)
+        assertEquals((36L * mb).toInt(), cfg32SmallHeap.targetBufferBytes)
+        assertEquals(96L * mb, cfg32SmallHeap.maxTotalFontBytes)
+
+        val cfg32MidHeap = ExoPlaybackConfig.forArchitecture(is64Bit = false, maxHeapBytes = 256L * mb)
+        assertEquals((64L * mb).toInt(), cfg32MidHeap.targetBufferBytes)
+        assertEquals(96L * mb, cfg32MidHeap.maxTotalFontBytes)
+
+        val cfg32LargeHeap = ExoPlaybackConfig.forArchitecture(is64Bit = false, maxHeapBytes = 512L * mb)
+        assertEquals((64L * mb).toInt(), cfg32LargeHeap.targetBufferBytes)
+        assertEquals(128L * mb, cfg32LargeHeap.maxTotalFontBytes)
+
+        val cfg64Default = ExoPlaybackConfig.forArchitecture(is64Bit = true)
+        assertEquals(20_000, cfg64Default.minBufferMs)
+        assertEquals(45_000, cfg64Default.maxBufferMs)
+        assertEquals(1_500, cfg64Default.bufferForPlaybackMs)
+        assertEquals(3_500, cfg64Default.bufferForPlaybackAfterRebufferMs)
+        assertEquals((96L * mb).toInt(), cfg64Default.targetBufferBytes)
+        assertEquals(64, cfg64Default.assCacheSizeMb)
+        assertEquals(8_000, cfg64Default.assGlyphSize)
+        assertEquals(1920 * 1080, cfg64Default.assMaxRenderPixels)
+        assertEquals((64L * mb).toInt(), cfg64Default.maxSingleFontBytes)
+        assertEquals(256L * mb, cfg64Default.maxTotalFontBytes)
+
+        val cfg64SmallHeap = ExoPlaybackConfig.forArchitecture(is64Bit = true, maxHeapBytes = 128L * mb)
+        assertEquals((64L * mb).toInt(), cfg64SmallHeap.targetBufferBytes)
+
+        val cfg64MidHeap = ExoPlaybackConfig.forArchitecture(is64Bit = true, maxHeapBytes = 256L * mb)
+        assertEquals((64L * mb).toInt(), cfg64MidHeap.targetBufferBytes)
+
+        val cfg64LargeHeap = ExoPlaybackConfig.forArchitecture(is64Bit = true, maxHeapBytes = 512L * mb)
+        assertEquals((128L * mb).toInt(), cfg64LargeHeap.targetBufferBytes)
     }
 
     @Test
@@ -172,13 +194,71 @@ class ExoPlaybackStateMapperTest {
     fun assFontBudgetEnforcesSingleAndTotalLimits() {
         val budget = AssFontBudget(maxSingleBytes = 100, maxTotalBytes = 150L)
 
+        org.junit.Assert.assertFalse(budget.canFitSingle(0))
         org.junit.Assert.assertFalse(budget.tryConsume(0))
         org.junit.Assert.assertFalse(budget.tryConsume(-10))
         org.junit.Assert.assertFalse(budget.tryConsume(101))
+        org.junit.Assert.assertTrue(budget.canFitSingle(90))
         org.junit.Assert.assertTrue(budget.tryConsume(90))
+        org.junit.Assert.assertFalse(budget.canFitSingle(70))
         org.junit.Assert.assertFalse(budget.tryConsume(70))
         org.junit.Assert.assertTrue(budget.tryConsume(60))
         org.junit.Assert.assertFalse(budget.tryConsume(1))
+    }
+
+    @Test
+    fun assFontAttachmentMatcherHandlesStandardMixedCaseAndExtensions() {
+        val standardMimes = listOf(
+            "font/ttf",
+            "application/x-truetype-font",
+            "application/vnd.ms-opentype",
+            "font/collection",
+            "application/x-font-truetype",
+            "application/x-font-otf",
+            "application/font-opentype"
+        )
+        for (mime in standardMimes) {
+            org.junit.Assert.assertTrue("Expected font match for $mime", AssFontAttachmentMatcher.isFontAttachment("font_bin", mime))
+        }
+
+        org.junit.Assert.assertTrue(
+            AssFontAttachmentMatcher.isFontAttachment(
+                fileName = "subfont",
+                mimeType = "Application/X-TrueType-Font; charset=binary"
+            )
+        )
+        org.junit.Assert.assertTrue(AssFontAttachmentMatcher.isFontAttachment("Noto.ttf", "application/octet-stream"))
+        org.junit.Assert.assertTrue(AssFontAttachmentMatcher.isFontAttachment("Mincho.otf", null))
+        org.junit.Assert.assertTrue(AssFontAttachmentMatcher.isFontAttachment("Meiryo.TTC", "application/octet-stream"))
+        org.junit.Assert.assertTrue(AssFontAttachmentMatcher.isFontAttachment("web.woff2", null))
+
+        org.junit.Assert.assertFalse(AssFontAttachmentMatcher.isFontAttachment("cover.jpg", "image/jpeg"))
+        org.junit.Assert.assertFalse(AssFontAttachmentMatcher.isFontAttachment("fake.ttf", "image/png"))
+        org.junit.Assert.assertFalse(AssFontAttachmentMatcher.isFontAttachment("readme.txt", "text/plain"))
+        org.junit.Assert.assertFalse(AssFontAttachmentMatcher.isFontAttachment("image.png", "application/octet-stream"))
+        org.junit.Assert.assertFalse(AssFontAttachmentMatcher.isFontAttachment("notes.txt", "application/octet-stream"))
+        org.junit.Assert.assertTrue(AssFontAttachmentMatcher.isDefinitelyNonFontMime("IMAGE/JPEG; quality=90"))
+        org.junit.Assert.assertFalse(AssFontAttachmentMatcher.isDefinitelyNonFontMime("application/octet-stream"))
+    }
+
+    @Test
+    fun assFontConfigHelperEscapesPathsAndAddsCjkAliases() {
+        val xml = AssFontConfigHelper.buildFontsConfigXml("/data/user/0/a&b<c>\"d'e/cache")
+        org.junit.Assert.assertTrue(xml.contains("<cachedir>/data/user/0/a&amp;b&lt;c&gt;&quot;d&apos;e/cache</cachedir>"))
+        org.junit.Assert.assertTrue(xml.contains("<dir>/system/fonts</dir>"))
+        org.junit.Assert.assertTrue(xml.contains("<family>MS PGothic</family>"))
+        org.junit.Assert.assertTrue(xml.contains("<family>Noto Sans CJK JP</family>"))
+        org.junit.Assert.assertTrue(xml.contains("<family>Noto Serif CJK JP</family>"))
+    }
+
+    @Test
+    fun exoVideoDisplaySizeHelperAppliesSampleAspectRatioSafely() {
+        assertEquals(1920 to 1080, ExoVideoDisplaySizeHelper.computeDisplaySize(1920, 1080, 1f))
+        assertEquals(853 to 480, ExoVideoDisplaySizeHelper.computeDisplaySize(720, 480, 1.185f))
+        assertEquals(1920 to 1080, ExoVideoDisplaySizeHelper.computeDisplaySize(1920, 810, 0.75f))
+        assertEquals(0 to 0, ExoVideoDisplaySizeHelper.computeDisplaySize(0, 0, 1.5f))
+        assertEquals(1280 to 720, ExoVideoDisplaySizeHelper.computeDisplaySize(1280, 720, Float.NaN))
+        assertEquals(1280 to 720, ExoVideoDisplaySizeHelper.computeDisplaySize(1280, 720, -1f))
     }
 
     @Test
@@ -186,5 +266,9 @@ class ExoPlaybackStateMapperTest {
         val clazz = androidx.media3.extractor.mkv.MatroskaExtractor::class.java
         org.junit.Assert.assertNotNull(clazz.getDeclaredField("extractorOutput"))
         org.junit.Assert.assertNotNull(clazz.getDeclaredField("subtitleSample"))
+        org.junit.Assert.assertNotNull(clazz.getDeclaredField("seekEntryId"))
+        org.junit.Assert.assertNotNull(clazz.getDeclaredField("seekEntryPosition"))
+        org.junit.Assert.assertNotNull(clazz.getDeclaredField("sentSeekMap"))
+        org.junit.Assert.assertNotNull(clazz.getDeclaredField("haveOutputSample"))
     }
 }

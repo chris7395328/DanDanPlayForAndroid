@@ -186,4 +186,23 @@ class DanmuStyleAndSyncTest {
         assertEquals(true, DanmuSyncHelper.shouldSyncProgress(901L, 1_500L))
         assertEquals(true, DanmuSyncHelper.shouldSyncProgress(2_000L, 5_000L))
     }
+
+    @Test
+    fun resolveEffectivePlaybackSpeedPrefersValidControllerSpeedThenSavedSpeed() {
+        assertEquals(1.5f, DanmuSyncHelper.resolveEffectivePlaybackSpeed(1.5f, 2.0f), 0.0001f)
+        assertEquals(2.0f, DanmuSyncHelper.resolveEffectivePlaybackSpeed(null, 2.0f), 0.0001f)
+        assertEquals(2.0f, DanmuSyncHelper.resolveEffectivePlaybackSpeed(0f, 2.0f), 0.0001f)
+        assertEquals(2.0f, DanmuSyncHelper.resolveEffectivePlaybackSpeed(-1f, 2.0f), 0.0001f)
+        assertEquals(2.0f, DanmuSyncHelper.resolveEffectivePlaybackSpeed(Float.NaN, 2.0f), 0.0001f)
+        assertEquals(1.0f, DanmuSyncHelper.resolveEffectivePlaybackSpeed(null, 0f), 0.0001f)
+        assertEquals(1.0f, DanmuSyncHelper.resolveEffectivePlaybackSpeed(Float.POSITIVE_INFINITY, Float.NaN), 0.0001f)
+    }
+
+    @Test
+    fun needsRollingDurationRestoreDetectsViewportClobber() {
+        assertEquals(false, DanmuSyncHelper.needsRollingDurationRestore(12_000L, 12_000L, 8_000L, 8_000L))
+        assertEquals(true, DanmuSyncHelper.needsRollingDurationRestore(6_500L, 12_000L, 8_000L, 8_000L))
+        assertEquals(true, DanmuSyncHelper.needsRollingDurationRestore(12_000L, 12_000L, 4_000L, 8_000L))
+        assertEquals(true, DanmuSyncHelper.needsRollingDurationRestore(5_000L, 12_000L, 4_000L, 8_000L))
+    }
 }

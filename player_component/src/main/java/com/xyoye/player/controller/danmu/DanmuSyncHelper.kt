@@ -93,6 +93,31 @@ object DanmuSyncHelper {
     }
 
     /**
+     * Resolves the effective playback speed from the controller, falling back to saved speed then 1f.
+     */
+    fun resolveEffectivePlaybackSpeed(controllerSpeed: Float?, savedSpeed: Float): Float {
+        if (controllerSpeed != null && controllerSpeed.isFinite() && controllerSpeed > 0f) {
+            return controllerSpeed
+        }
+        if (savedSpeed.isFinite() && savedSpeed > 0f) {
+            return savedSpeed
+        }
+        return 1f
+    }
+
+    /**
+     * Detects when AkDanmaku's internal viewport resize overwrites rolling or fixed danmaku durations.
+     */
+    fun needsRollingDurationRestore(
+        actualRollingMs: Long,
+        expectedRollingMs: Long,
+        actualFixedMs: Long,
+        expectedFixedMs: Long
+    ): Boolean {
+        return actualRollingMs != expectedRollingMs || actualFixedMs != expectedFixedMs
+    }
+
+    /**
      * Computes a non-negative danmaku target timestamp after applying user offset.
      */
     fun resolveTargetTimeMs(positionMs: Long, offsetMs: Long): Long {

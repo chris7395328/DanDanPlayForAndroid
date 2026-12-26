@@ -51,6 +51,34 @@ import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory
 import io.github.peerless2012.ass.media.type.AssRenderType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * Computes display video dimensions after applying pixel width/height aspect ratio (SAR).
+ */
+internal object ExoVideoDisplaySizeHelper {
+    fun computeDisplaySize(
+        width: Int,
+        height: Int,
+        pixelWidthHeightRatio: Float
+    ): Pair<Int, Int> {
+        if (width <= 0 || height <= 0) {
+            return width to height
+        }
+        if (!pixelWidthHeightRatio.isFinite() ||
+            pixelWidthHeightRatio <= 0f ||
+            abs(pixelWidthHeightRatio - 1f) < 0.001f
+        ) {
+            return width to height
+        }
+        return if (pixelWidthHeightRatio > 1f) {
+            (width * pixelWidthHeightRatio).roundToInt().coerceAtLeast(1) to height
+        } else {
+            width to (height / pixelWidthHeightRatio).roundToInt().coerceAtLeast(1)
+        }
+    }
+}
 
 /**
  * Created by xyoye on 2020/10/29.
@@ -61,6 +89,10 @@ import kotlinx.coroutines.launch
 @OptIn(UnstableApi::class)
 class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Player.Listener {
 
+    init {
+        AssFontConfigHelper.ensureInitialized(mContext)
+    }
+
     private data class ExternalSubtitleEntry(
         val path: String,
         val config: MediaItem.SubtitleConfiguration
@@ -70,7 +102,10 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
     private lateinit var mMediaSource: MediaSource
 
     private val is64Bit = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && Process.is64Bit()
-    private val bufferConfig = ExoPlaybackConfig.forArchitecture(is64Bit)
+    private val bufferConfig = ExoPlaybackConfig.forArchitecture(
+        is64Bit = is64Bit,
+        maxHeapBytes = Runtime.getRuntime().maxMemory()
+    )
     private val assConfig = AssHandlerConfig(
         glyphSize = bufferConfig.assGlyphSize,
         cacheSize = bufferConfig.assCacheSizeMb,
@@ -135,8 +170,8 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
     override fun initPlayer() {
         // 番剧，字幕优先使用中文，音频优先使用日语
         mTrackSelector.parameters = mTrackSelector.buildUponParameters()
-            .setPreferredTextLanguage("zh")
-            .setPreferredAudioLanguage("jap")
+            .setPreferredTextLanguages("zh", "zho", "chi")
+            .setPreferredAudioLanguages("ja", "jpn", "jap")
             .build()
 
         val defaultMediaSourceFactory = DefaultMediaSourceFactory(mContext, assExtractorsFactory)
@@ -310,10 +345,13 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
     }
 
     override fun getVideoSize(): Point {
-        return Point(
-            exoplayer.videoSize.width,
-            exoplayer.videoSize.height
+        val videoSize = exoplayer.videoSize
+        val (displayWidth, displayHeight) = ExoVideoDisplaySizeHelper.computeDisplaySize(
+            videoSize.width,
+            videoSize.height,
+            videoSize.pixelWidthHeightRatio
         )
+        return Point(displayWidth, displayHeight)
     }
 
     override fun getBufferedPercentage() = exoplayer.bufferedPercentage
@@ -423,7 +461,16 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
     }
 
     override fun onVideoSizeChanged(videoSize: VideoSize) {
-        mPlayerEventListener.onVideoSizeChange(videoSize.width, videoSize.height)
+        if (videoSize.width > 0 && videoSize.height > 0) {
+            assHandler.setVideoSize(videoSize.width, videoSize.height)
+            assHandler.render?.setStorageSize(videoSize.width, videoSize.height)
+        }
+        val (displayWidth, displayHeight) = ExoVideoDisplaySizeHelper.computeDisplaySize(
+            videoSize.width,
+            videoSize.height,
+            videoSize.pixelWidthHeightRatio
+        )
+        mPlayerEventListener.onVideoSizeChange(displayWidth, displayHeight)
         if (videoSize.unappliedRotationDegrees > 0) {
             mPlayerEventListener.onInfo(
                 PlayerConstant.MEDIA_INFO_VIDEO_ROTATION_CHANGED,
@@ -495,6 +542,15 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
         isAssTrackActive = assActive
         mAssOverlayView?.setAssActive(assActive)
         if (assActive) {
+            if (this::exoplayer.isInitialized &&
+                exoplayer.videoSize.width > 0 &&
+                exoplayer.videoSize.height > 0
+            ) {
+                assHandler.render?.setStorageSize(
+                    exoplayer.videoSize.width,
+                    exoplayer.videoSize.height
+                )
+            }
             mPlayerEventListener.onSubtitleTextOutput(MixedSubtitle.fromText(""))
             mPlayerEventListener.onSubtitleTextOutput(MixedSubtitle.fromBitmap(emptyList()))
         }
