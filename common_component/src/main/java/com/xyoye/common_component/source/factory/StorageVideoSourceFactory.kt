@@ -68,6 +68,6 @@ object StorageVideoSourceFactory {
         return storage.directoryFiles
             .filter { it.isVideoFile() }
             .filter { AppConfig.isShowHiddenFile() || !it.fileName().startsWith(".") }
-            .sortedWith(StorageSortOption.comparator())
+            .sortedWith(StorageSortOption.comparator(storage, storage.directory))
     }
 }

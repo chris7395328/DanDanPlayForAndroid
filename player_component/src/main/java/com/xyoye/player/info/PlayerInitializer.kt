@@ -56,6 +56,9 @@ object PlayerInitializer {
         const val DEFAULT_ALPHA = 100
         const val DEFAULT_STOKE = 20
         const val DEFAULT_SPEED = 35
+        const val DEFAULT_SPEED_FOLLOW_VIDEO = true
+        const val DEFAULT_BOLD = false
+        const val DEFAULT_SHADOW = 0
         const val DEFAULT_MOBILE_ENABLE = true
         const val DEFAULT_TOP_ENABLE = true
         const val DEFAULT_BOTTOM_ENABLE = true
@@ -68,6 +71,9 @@ object PlayerInitializer {
         var alpha = DEFAULT_ALPHA
         var stoke = DEFAULT_STOKE
         var speed = DEFAULT_SPEED
+        var speedFollowVideo = DEFAULT_SPEED_FOLLOW_VIDEO
+        var bold = DEFAULT_BOLD
+        var shadow = DEFAULT_SHADOW
         var mobileDanmu = DEFAULT_MOBILE_ENABLE
         var topDanmu = DEFAULT_TOP_ENABLE
         var bottomDanmu = DEFAULT_BOTTOM_ENABLE

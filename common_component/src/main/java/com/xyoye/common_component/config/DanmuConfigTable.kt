@@ -19,6 +19,10 @@ object DanmuConfigTable {
     @MMKVFiled
     const val danmuSpeed = 35
 
+    //倍速播放时弹幕滚动速度跟随视频倍速
+    @MMKVFiled
+    const val danmuSpeedFollowVideo = true
+
     //弹幕文字透明度百分比
     @MMKVFiled
     const val danmuAlpha = 100
@@ -26,6 +30,14 @@ object DanmuConfigTable {
     //弹幕描边百分比
     @MMKVFiled
     const val danmuStoke = 20
+
+    //弹幕字体加粗
+    @MMKVFiled
+    const val danmuBold = false
+
+    //弹幕文字阴影百分比
+    @MMKVFiled
+    const val danmuShadow = 0
 
     //是否显示滚动弹幕
     @MMKVFiled

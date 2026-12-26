@@ -115,6 +115,6 @@ object Dependencies {
     }
 
     object MPV {
-        const val libmpv = "dev.jdtech.mpv:libmpv:1.1.0"
+        const val libmpv = "io.github.midasvo:libmpv:1.5.1"
     }
 }

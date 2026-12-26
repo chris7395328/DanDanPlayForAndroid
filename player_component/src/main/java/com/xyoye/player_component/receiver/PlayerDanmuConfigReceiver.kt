@@ -45,6 +45,12 @@ class PlayerDanmuConfigReceiver(
                 PlayerInitializer.Danmu.speed = value
                 videoController.getDanmuController().updateDanmuSpeed()
             }
+            "danmuSpeedFollowVideo" -> {
+                val value = valueStr.toBoolean()
+                DanmuConfig.putDanmuSpeedFollowVideo(value)
+                PlayerInitializer.Danmu.speedFollowVideo = value
+                videoController.getDanmuController().updateDanmuSpeed()
+            }
             "danmuAlpha" -> {
                 val value = valueStr.toIntOrNull() ?: return
                 DanmuConfig.putDanmuAlpha(value)
@@ -56,6 +62,18 @@ class PlayerDanmuConfigReceiver(
                 DanmuConfig.putDanmuStoke(value)
                 PlayerInitializer.Danmu.stoke = value
                 videoController.getDanmuController().updateDanmuStoke()
+            }
+            "danmuBold" -> {
+                val value = valueStr.toBoolean()
+                DanmuConfig.putDanmuBold(value)
+                PlayerInitializer.Danmu.bold = value
+                videoController.getDanmuController().updateDanmuBold()
+            }
+            "danmuShadow" -> {
+                val value = valueStr.toIntOrNull() ?: return
+                DanmuConfig.putDanmuShadow(value)
+                PlayerInitializer.Danmu.shadow = value
+                videoController.getDanmuController().updateDanmuShadow()
             }
             "showMobileDanmu" -> {
                 val value = valueStr.toBoolean()

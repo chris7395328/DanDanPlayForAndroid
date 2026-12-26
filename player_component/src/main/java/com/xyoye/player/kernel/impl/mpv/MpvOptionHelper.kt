@@ -1,5 +1,6 @@
 package com.xyoye.player.kernel.impl.mpv
 
+import com.xyoye.data_component.enums.MpvHwDec
 import com.xyoye.data_component.enums.VideoScreenScale
 
 data class MpvScaleConfig(
@@ -100,6 +101,33 @@ object MpvOptionHelper {
                 keepAspect = "yes",
                 videoUnscaled = "no"
             )
+        }
+    }
+
+    /**
+     * Resolves the mpv `hwdec` value for the selected mode and process bitness.
+     *
+     * On 32-bit Android TVs (armeabi-v7a), AUTO_COPY defaults to `mediacodec-copy`
+     * to avoid low-buffer MediaCodec zero-copy deadlocks. Explicit MEDIACODEC still
+     * tries zero-copy while keeping `mediacodec-copy` as fallback target.
+     */
+    fun resolveHwDec(mode: MpvHwDec, is64Bit: Boolean): String {
+        return when (mode) {
+            MpvHwDec.AUTO_COPY -> if (is64Bit) "mediacodec,mediacodec-copy" else "mediacodec-copy"
+            MpvHwDec.MEDIACODEC -> "mediacodec,mediacodec-copy"
+            MpvHwDec.MEDIACODEC_COPY -> "mediacodec-copy"
+            MpvHwDec.SOFTWARE -> "no"
+        }
+    }
+
+    /**
+     * Resolves `(demuxer-max-bytes, demuxer-max-back-bytes)` scaled to process bitness.
+     */
+    fun resolveDemuxerCacheLimits(is64Bit: Boolean): Pair<String, String> {
+        return if (is64Bit) {
+            "64MiB" to "32MiB"
+        } else {
+            "24MiB" to "12MiB"
         }
     }
 }

@@ -110,4 +110,131 @@ class StorageSortModifiedTimeTest {
         assertEquals(0L, AlistStorageFile.parseAlistModifiedTime(""))
         assertEquals(0L, AlistStorageFile.parseAlistModifiedTime("invalid-date"))
     }
+
+    private class InMemorySortStore : StorageSortStore {
+        var sortType: Int = StorageSort.NAME.value
+        var asc: Boolean = true
+        var directoryFirst: Boolean = true
+        var savedPathMapRaw: String = ""
+
+        override fun getGlobalSortType(): Int = sortType
+        override fun putGlobalSortType(value: Int) {
+            sortType = value
+        }
+
+        override fun isGlobalAsc(): Boolean = asc
+        override fun putGlobalAsc(value: Boolean) {
+            asc = value
+        }
+
+        override fun isGlobalDirectoryFirst(): Boolean = directoryFirst
+        override fun putGlobalDirectoryFirst(value: Boolean) {
+            directoryFirst = value
+        }
+
+        override fun getPathMapRaw(): String = savedPathMapRaw
+        override fun putPathMapRaw(value: String) {
+            savedPathMapRaw = value
+        }
+    }
+
+    @Test
+    fun perPathSortOptionIsolatesDirectoriesAndFallsBackToGlobal() {
+        val store = InMemorySortStore()
+        StorageSortOption.setStoreForTest(store)
+        try {
+            val rootKey = StorageSortOption.buildPathKey(
+                mediaTypeValue = "webdav_server",
+                libraryUrl = "https://nas.example.com/dav/",
+                directoryPath = null,
+                isRoot = true
+            )
+            val rootAltKey = StorageSortOption.buildPathKey(
+                mediaTypeValue = "webdav_server",
+                libraryUrl = "https://nas.example.com/dav",
+                directoryPath = "/dav/",
+                isRoot = true
+            )
+            assertEquals(rootKey, rootAltKey)
+
+            val animeKey = StorageSortOption.buildPathKey(
+                mediaTypeValue = "webdav_server",
+                libraryUrl = "https://nas.example.com/dav",
+                directoryPath = "/dav/Anime/",
+                isRoot = false
+            )
+            val moviesKey = StorageSortOption.buildPathKey(
+                mediaTypeValue = "webdav_server",
+                libraryUrl = "https://nas.example.com/dav",
+                directoryPath = "/dav/Movies",
+                isRoot = false
+            )
+            val untouchedKey = StorageSortOption.buildPathKey(
+                mediaTypeValue = "webdav_server",
+                libraryUrl = "https://nas.example.com/dav",
+                directoryPath = "/dav/Other",
+                isRoot = false
+            )
+
+            // Untouched inherits global default
+            assertEquals(StorageSortConfig(StorageSort.NAME, true, true), StorageSortOption.getConfig(untouchedKey))
+
+            // Configure anime folder independently
+            StorageSortOption.setSort(StorageSort.MODIFIED_TIME, animeKey)
+            StorageSortOption.changeAsc(animeKey)
+
+            // Configure movies folder independently
+            StorageSortOption.setSort(StorageSort.SIZE, moviesKey)
+            StorageSortOption.changeDirectoryFirst(moviesKey)
+
+            // Global default remains untouched
+            assertEquals(StorageSortConfig(StorageSort.NAME, true, true), StorageSortOption.getConfig())
+            assertEquals(StorageSortConfig(StorageSort.NAME, true, true), StorageSortOption.getConfig(untouchedKey))
+            assertEquals(StorageSortConfig(StorageSort.MODIFIED_TIME, false, true), StorageSortOption.getConfig(animeKey))
+            assertEquals(StorageSortConfig(StorageSort.SIZE, true, false), StorageSortOption.getConfig(moviesKey))
+
+            // Reload via a fresh cache instance backed by the same serialized store string
+            val raw = store.savedPathMapRaw
+            val reloadedStore = InMemorySortStore().apply { savedPathMapRaw = raw }
+            StorageSortOption.setStoreForTest(reloadedStore)
+            assertEquals(StorageSortConfig(StorageSort.MODIFIED_TIME, false, true), StorageSortOption.getConfig(animeKey))
+            assertEquals(StorageSortConfig(StorageSort.SIZE, true, false), StorageSortOption.getConfig(moviesKey))
+            assertEquals(StorageSortConfig(StorageSort.NAME, true, true), StorageSortOption.getConfig(untouchedKey))
+        } finally {
+            StorageSortOption.resetStore()
+        }
+    }
+
+    @Test
+    fun perPathSortOptionRoundTripsSpecialCharsAndEnforcesLruCap() {
+        val store = InMemorySortStore()
+        StorageSortOption.setStoreForTest(store)
+        try {
+            val specialKey = "webdav_server|https://example.com/a\\b|/path\twith\nchars"
+            StorageSortOption.setSort(StorageSort.MODIFIED_TIME, specialKey)
+            StorageSortOption.changeAsc(specialKey)
+
+            val decoded = StorageSortOption.decodePathMap(store.savedPathMapRaw)
+            assertEquals(
+                StorageSortConfig(StorageSort.MODIFIED_TIME, false, true),
+                decoded[specialKey]
+            )
+
+            // Exceed MAX_SAVED_PATHS and verify oldest entry is evicted
+            val firstKey = "webdav_server|https://example.com|/dir_0"
+            StorageSortOption.setSort(StorageSort.SIZE, firstKey)
+            for (i in 1..StorageSortOption.MAX_SAVED_PATHS) {
+                StorageSortOption.setSort(
+                    StorageSort.MODIFIED_TIME,
+                    "webdav_server|https://example.com|/dir_$i"
+                )
+            }
+            val afterCap = StorageSortOption.decodePathMap(store.savedPathMapRaw)
+            assertEquals(StorageSortOption.MAX_SAVED_PATHS, afterCap.size)
+            assertTrue(firstKey !in afterCap)
+            assertTrue("webdav_server|https://example.com|/dir_${StorageSortOption.MAX_SAVED_PATHS}" in afterCap)
+        } finally {
+            StorageSortOption.resetStore()
+        }
+    }
 }

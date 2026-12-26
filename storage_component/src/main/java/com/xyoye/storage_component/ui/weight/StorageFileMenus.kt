@@ -64,15 +64,16 @@ class StorageFileMenus private constructor(
         })
     }
 
-    private fun updateSortItem() {
-        when (StorageSortOption.getSort()) {
+    fun updateSortItem() {
+        val pathKey = activity.currentSortPathKey()
+        when (StorageSortOption.getSort(pathKey)) {
             StorageSort.NAME -> sortNameItem
             StorageSort.SIZE -> sortSizeItem
             StorageSort.MODIFIED_TIME -> sortModifiedTimeItem
         }.isChecked = true
 
-        sortOrderAsc.isChecked = StorageSortOption.isAsc()
-        sortDirectoryFirst.isChecked = StorageSortOption.isDirectoryFirst()
+        sortOrderAsc.isChecked = StorageSortOption.isAsc(pathKey)
+        sortDirectoryFirst.isChecked = StorageSortOption.isDirectoryFirst(pathKey)
     }
 
     private fun getSearchHintText(): String {
@@ -83,12 +84,13 @@ class StorageFileMenus private constructor(
     }
 
     fun onOptionsItemSelected(item: MenuItem) {
+        val pathKey = activity.currentSortPathKey()
         val changed = when (item.itemId) {
-            R.id.action_sort_by_name -> StorageSortOption.setSort(StorageSort.NAME)
-            R.id.action_sort_by_size -> StorageSortOption.setSort(StorageSort.SIZE)
-            R.id.action_sort_by_modified_time -> StorageSortOption.setSort(StorageSort.MODIFIED_TIME)
-            R.id.action_sort_order_asc -> StorageSortOption.changeAsc()
-            R.id.action_sort_directory_first -> StorageSortOption.changeDirectoryFirst()
+            R.id.action_sort_by_name -> StorageSortOption.setSort(StorageSort.NAME, pathKey)
+            R.id.action_sort_by_size -> StorageSortOption.setSort(StorageSort.SIZE, pathKey)
+            R.id.action_sort_by_modified_time -> StorageSortOption.setSort(StorageSort.MODIFIED_TIME, pathKey)
+            R.id.action_sort_order_asc -> StorageSortOption.changeAsc(pathKey)
+            R.id.action_sort_directory_first -> StorageSortOption.changeDirectoryFirst(pathKey)
             else -> false
         }
         if (changed) {

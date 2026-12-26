@@ -76,6 +76,18 @@ class SettingDanmuStyleView(
         viewBinding.danmuStokeTv.text = danmuStokeText
         viewBinding.danmuStokeSb.progress = danmuStokePercent
 
+        //弹幕阴影强度
+        val danmuShadowPercent = PlayerInitializer.Danmu.shadow
+        val danmuShadowText = "$danmuShadowPercent%"
+        viewBinding.danmuShadowTv.text = danmuShadowText
+        viewBinding.danmuShadowSb.progress = danmuShadowPercent
+
+        //弹幕字体加粗
+        viewBinding.danmuBoldSw.isChecked = PlayerInitializer.Danmu.bold
+
+        //倍速播放时弹幕滚动速度跟随倍速
+        viewBinding.danmuSpeedFollowSw.isChecked = PlayerInitializer.Danmu.speedFollowVideo
+
         viewBinding.tvResetDanmuConfig.isVisible = isConfigChanged()
     }
 
@@ -98,6 +110,18 @@ class SettingDanmuStyleView(
 
         viewBinding.danmuStokeSb.observeProgressChange {
             updateStroke(it)
+        }
+
+        viewBinding.danmuShadowSb.observeProgressChange {
+            updateShadow(it)
+        }
+
+        viewBinding.danmuBoldSw.setOnCheckedChangeListener { _, isChecked ->
+            updateBold(isChecked)
+        }
+
+        viewBinding.danmuSpeedFollowSw.setOnCheckedChangeListener { _, isChecked ->
+            updateSpeedFollowVideo(isChecked)
         }
     }
 
@@ -157,11 +181,50 @@ class SettingDanmuStyleView(
         onConfigChanged()
     }
 
+    private fun updateShadow(progress: Int) {
+        if (PlayerInitializer.Danmu.shadow == progress)
+            return
+
+        val progressText = "$progress%"
+        viewBinding.danmuShadowTv.text = progressText
+        viewBinding.danmuShadowSb.progress = progress
+
+        DanmuConfig.putDanmuShadow(progress)
+        PlayerInitializer.Danmu.shadow = progress
+        mControlWrapper.updateDanmuShadow()
+        onConfigChanged()
+    }
+
+    private fun updateBold(isBold: Boolean) {
+        if (PlayerInitializer.Danmu.bold == isBold)
+            return
+
+        viewBinding.danmuBoldSw.isChecked = isBold
+        DanmuConfig.putDanmuBold(isBold)
+        PlayerInitializer.Danmu.bold = isBold
+        mControlWrapper.updateDanmuBold()
+        onConfigChanged()
+    }
+
+    private fun updateSpeedFollowVideo(follow: Boolean) {
+        if (PlayerInitializer.Danmu.speedFollowVideo == follow)
+            return
+
+        viewBinding.danmuSpeedFollowSw.isChecked = follow
+        DanmuConfig.putDanmuSpeedFollowVideo(follow)
+        PlayerInitializer.Danmu.speedFollowVideo = follow
+        mControlWrapper.updateDanmuSpeed()
+        onConfigChanged()
+    }
+
     private fun resetConfig() {
         updateSize(PlayerInitializer.Danmu.DEFAULT_SIZE)
         updateSpeed(PlayerInitializer.Danmu.DEFAULT_SPEED)
         updateAlpha(PlayerInitializer.Danmu.DEFAULT_ALPHA)
         updateStroke(PlayerInitializer.Danmu.DEFAULT_STOKE)
+        updateShadow(PlayerInitializer.Danmu.DEFAULT_SHADOW)
+        updateBold(PlayerInitializer.Danmu.DEFAULT_BOLD)
+        updateSpeedFollowVideo(PlayerInitializer.Danmu.DEFAULT_SPEED_FOLLOW_VIDEO)
     }
 
     private fun onConfigChanged() {
@@ -174,12 +237,15 @@ class SettingDanmuStyleView(
                 || PlayerInitializer.Danmu.alpha != PlayerInitializer.Danmu.DEFAULT_ALPHA
                 || PlayerInitializer.Danmu.stoke != PlayerInitializer.Danmu.DEFAULT_STOKE
                 || PlayerInitializer.Danmu.speed != PlayerInitializer.Danmu.DEFAULT_SPEED
+                || PlayerInitializer.Danmu.shadow != PlayerInitializer.Danmu.DEFAULT_SHADOW
+                || PlayerInitializer.Danmu.bold != PlayerInitializer.Danmu.DEFAULT_BOLD
+                || PlayerInitializer.Danmu.speedFollowVideo != PlayerInitializer.Danmu.DEFAULT_SPEED_FOLLOW_VIDEO
     }
 
     private fun handleKeyCode(keyCode: Int) {
         if (viewBinding.tvResetDanmuConfig.hasFocus()) {
             when (keyCode) {
-                KeyEvent.KEYCODE_DPAD_UP -> viewBinding.danmuStokeSb.requestFocus()
+                KeyEvent.KEYCODE_DPAD_UP -> viewBinding.danmuSpeedFollowSw.requestFocus()
                 KeyEvent.KEYCODE_DPAD_DOWN -> viewBinding.danmuSizeSb.requestFocus()
             }
         } else if (viewBinding.danmuSizeSb.hasFocus()) {
@@ -188,7 +254,7 @@ class SettingDanmuStyleView(
                     if (isConfigChanged()) {
                         viewBinding.tvResetDanmuConfig.requestFocus()
                     } else {
-                        viewBinding.danmuSpeedSb.requestFocus()
+                        viewBinding.danmuSpeedFollowSw.requestFocus()
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN -> viewBinding.danmuSpeedSb.requestFocus()
@@ -206,6 +272,21 @@ class SettingDanmuStyleView(
         } else if (viewBinding.danmuStokeSb.hasFocus()) {
             when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP -> viewBinding.danmuAlphaSb.requestFocus()
+                KeyEvent.KEYCODE_DPAD_DOWN -> viewBinding.danmuShadowSb.requestFocus()
+            }
+        } else if (viewBinding.danmuShadowSb.hasFocus()) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> viewBinding.danmuStokeSb.requestFocus()
+                KeyEvent.KEYCODE_DPAD_DOWN -> viewBinding.danmuBoldSw.requestFocus()
+            }
+        } else if (viewBinding.danmuBoldSw.hasFocus()) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> viewBinding.danmuShadowSb.requestFocus()
+                KeyEvent.KEYCODE_DPAD_DOWN -> viewBinding.danmuSpeedFollowSw.requestFocus()
+            }
+        } else if (viewBinding.danmuSpeedFollowSw.hasFocus()) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> viewBinding.danmuBoldSw.requestFocus()
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
                     if (isConfigChanged()) {
                         viewBinding.tvResetDanmuConfig.requestFocus()

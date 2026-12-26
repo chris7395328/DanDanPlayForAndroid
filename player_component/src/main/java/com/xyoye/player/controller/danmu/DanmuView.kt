@@ -1,9 +1,14 @@
 package com.xyoye.player.controller.danmu
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Point
+import android.hardware.display.DisplayManager
+import android.os.Build
+import android.os.Process
 import android.util.AttributeSet
+import android.view.WindowManager
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LiveData
 import com.xyoye.common_component.config.DanmuConfig
@@ -22,13 +27,19 @@ import com.xyoye.player.controller.video.InterControllerView
 import com.xyoye.player.info.PlayerInitializer
 import com.xyoye.player.wrapper.ControlWrapper
 import master.flame.danmaku.controller.DrawHandler
+import master.flame.danmaku.controller.DrawHelper
+import master.flame.danmaku.controller.IDanmakuView
+import master.flame.danmaku.danmaku.model.AbsDanmakuSync
 import master.flame.danmaku.danmaku.model.BaseDanmaku
 import master.flame.danmaku.danmaku.model.DanmakuTimer
 import master.flame.danmaku.danmaku.model.IDisplayer.DANMAKU_STYLE_STROKEN
+import master.flame.danmaku.danmaku.model.android.CachingPolicy
 import master.flame.danmaku.danmaku.model.android.DanmakuContext
 import master.flame.danmaku.ui.widget.DanmakuView
 import java.io.File
-import kotlin.math.max
+import java.util.ArrayDeque
+import java.util.Locale
+import kotlin.math.abs
 
 
 /**
@@ -43,10 +54,18 @@ class DanmuView(
     companion object {
         private const val DANMU_MAX_TEXT_SIZE = 2f
         private const val DANMU_MAX_TEXT_ALPHA = 1f
-        private const val DANMU_MAX_TEXT_SPEED = 2.5f
         private const val DANMU_MAX_TEXT_STOKE = 20f
+        private const val MAX_FPS_SAMPLES = 60
 
         private const val INVALID_VALUE = -1L
+
+        private val sInitRenderingConfigsMethod by lazy {
+            runCatching {
+                DrawHandler::class.java.getDeclaredMethod("initRenderingConfigs").apply {
+                    isAccessible = true
+                }
+            }.getOrNull()
+        }
     }
 
     private lateinit var mControlWrapper: ControlWrapper
@@ -56,8 +75,41 @@ class DanmuView(
     private val mKeywordFilter = KeywordFilter()
     private val mRegexFilter = RegexFilter()
     private val mLanguageConverter = LanguageConverter()
+    private val mCacheStuffer = ShadowTextCacheStuffer()
+
+    private val mDanmakuSync = object : AbsDanmakuSync() {
+        override fun getUptimeMillis(): Long {
+            return if (this@DanmuView::mControlWrapper.isInitialized) {
+                DanmuSyncHelper.resolveTargetTimeMs(
+                    mControlWrapper.getCurrentPosition(),
+                    PlayerInitializer.Danmu.offsetPosition
+                )
+            } else {
+                currentTime
+            }
+        }
+
+        override fun getSyncState(): Int {
+            return if (
+                this@DanmuView::mControlWrapper.isInitialized &&
+                mDanmuLoaded &&
+                mControlWrapper.isPlaying()
+            ) {
+                SYNC_STATE_PLAYING
+            } else {
+                SYNC_STATE_HALT
+            }
+        }
+
+        override fun getThresholdTimeMills(): Long = DanmuSyncHelper.SYNC_THRESHOLD_MS
+
+        override fun isSyncPlayingState(): Boolean = false
+    }
 
     private var mSeekPosition = INVALID_VALUE
+
+    // 当前是否处于悬浮窗模式
+    private var mIsPopupMode = false
 
     // 当前已添加的弹幕轨道，不一定被成功加载或选中
     private var mAddedTrack: VideoTrackBean? = null
@@ -68,7 +120,41 @@ class DanmuView(
     // 弹幕是否加载完成
     private var mDanmuLoaded = false
 
+    // 当前实际视频播放倍速
+    private var mPlaybackSpeed = 1f
+
+    // 真实墙钟 FPS 调试叠加（必须在 init 块前初始化）
+    private var mShowRealFps = false
+    private val mRealDrawTimesNanos = ArrayDeque<Long>(MAX_FPS_SAMPLES)
+
+    // 显示器刷新率变化监听
+    private var mLastRefreshRate = 0f
+    private var mDisplayListenerRegistered = false
+    private val mDisplayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+
+        override fun onDisplayRemoved(displayId: Int) = Unit
+
+        override fun onDisplayChanged(displayId: Int) {
+            val viewDisplayId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
+                display?.displayId
+            } else {
+                null
+            }
+            if (viewDisplayId != null && displayId != viewDisplayId) {
+                return
+            }
+            val newRate = getCurrentDisplayRefreshRate()
+            if (newRate <= 0f || abs(newRate - mLastRefreshRate) < 1f) {
+                return
+            }
+            mLastRefreshRate = newRate
+            refreshRenderingConfigs()
+        }
+    }
+
     init {
+        setDrawingThreadType(IDanmakuView.THREAD_TYPE_HIGH_PRIORITY)
         showFPS(DanmuConfig.isDanmuDebug())
 
         initDanmuContext()
@@ -85,14 +171,20 @@ class DanmuView(
             override fun prepared() {
                 post {
                     mDanmuLoaded = true
-                    if (mControlWrapper.isPlaying()) {
-                        val position = if (mSeekPosition == INVALID_VALUE) {
-                            mControlWrapper.getCurrentPosition() + PlayerInitializer.Danmu.offsetPosition
-                        } else {
-                            mSeekPosition
+                    if (this@DanmuView::mControlWrapper.isInitialized) {
+                        setSpeed(mControlWrapper.getSpeed())
+                        if (mControlWrapper.isPlaying()) {
+                            val position = if (mSeekPosition == INVALID_VALUE) {
+                                DanmuSyncHelper.resolveTargetTimeMs(
+                                    mControlWrapper.getCurrentPosition(),
+                                    PlayerInitializer.Danmu.offsetPosition
+                                )
+                            } else {
+                                mSeekPosition
+                            }
+                            seekTo(position)
+                            mSeekPosition = INVALID_VALUE
                         }
-                        seekTo(position)
-                        mSeekPosition = INVALID_VALUE
                     }
                 }
             }
@@ -161,20 +253,10 @@ class DanmuView(
     }
 
     override fun onPopupModeChanged(isPopup: Boolean) {
-        //悬浮窗状态下，将弹幕文字大小与描边缩小为原来的50%
-        val sizeProgress = PlayerInitializer.Danmu.size / 100f
-        var size = sizeProgress * DANMU_MAX_TEXT_SIZE
-        if (isPopup) {
-            size *= 0.5f
-        }
-        mDanmakuContext.setScaleTextSize(size)
-
-        val strokeProgress = PlayerInitializer.Danmu.stoke / 100f
-        var stroke = strokeProgress * DANMU_MAX_TEXT_STOKE
-        if (isPopup) {
-            stroke *= 0.5f
-        }
-        mDanmakuContext.setDanmakuStyle(DANMAKU_STYLE_STROKEN, stroke)
+        // 悬浮窗状态下，将弹幕文字大小、阴影与描边缩小为原来的50%
+        mIsPopupMode = isPopup
+        updateDanmuSize()
+        updateDanmuShadow()
     }
 
     override fun resume() {
@@ -186,7 +268,13 @@ class DanmuView(
     }
 
     override fun release() {
+        // CustomClock is a process-wide singleton inside DanmakuFlameMaster.
+        mPlaybackSpeed = 1f
+        mDanmakuContext.setSpeed(1f)
+        updateDanmuSpeed()
+        mRealDrawTimesNanos.clear()
         mAddedTrack = null
+        mDanmuLoaded = false
         hide()
         clear()
         clearDanmakusOnScreen()
@@ -194,10 +282,14 @@ class DanmuView(
     }
 
     fun seekTo(timeMs: Long, isPlaying: Boolean) {
+        val target = DanmuSyncHelper.resolveTargetTimeMs(
+            timeMs,
+            PlayerInitializer.Danmu.offsetPosition
+        )
         if (isPlaying && mDanmuLoaded) {
-            seekTo(timeMs + PlayerInitializer.Danmu.offsetPosition)
+            seekTo(target)
         } else {
-            mSeekPosition = timeMs + PlayerInitializer.Danmu.offsetPosition
+            mSeekPosition = target
         }
     }
 
@@ -260,18 +352,36 @@ class DanmuView(
         overlappingPair[BaseDanmaku.TYPE_FIX_TOP] = true
         overlappingPair[BaseDanmaku.TYPE_FIX_BOTTOM] = true
 
-        //弹幕更新方式, 0:Choreographer, 1:new Thread, 2:DrawHandler
+        //弹幕更新方式, 0:Choreographer (按屏幕 VSYNC 60Hz/90Hz/120Hz+ 刷新), 1:new Thread, 2:DrawHandler
         val danmuUpdateMethod: Byte =
             if (PlayerInitializer.Danmu.updateInChoreographer) 0 else 2
+
+        val is64Bit = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && Process.is64Bit()
+        val poolFactor = if (is64Bit) 0.45f else 0.35f
+        val recycleThreshold = if (is64Bit) 0.005f else 0.01f
 
         mDanmakuContext.apply {
             //合并重复弹幕
             isDuplicateMergingEnabled = true
             //弹幕view开启绘制缓存
             enableDanmakuDrawingCache(true)
+            //按进程位数扩大绘图缓存池，减少高密度描边+阴影弹幕在 UI 线程的缓存未命中重绘
+            setCachingPolicy(
+                CachingPolicy(
+                    CachingPolicy.BMP_BPP_ARGB_8888,
+                    poolFactor,
+                    CachingPolicy.CACHE_PERIOD_AUTO.toLong(),
+                    50,
+                    recycleThreshold
+                )
+            )
+            //自定义绘制器，支持描边+阴影+加粗同时生效
+            setCacheStuffer(mCacheStuffer, null)
+            //绑定播放器真实时间戳，保证倍速播放（含非整数与<1x倍速）下时间轴同步
+            setDanmakuSync(mDanmakuSync)
             //设置禁止重叠
             mDanmakuContext.preventOverlapping(overlappingPair)
-            //使用DrawHandler驱动刷新，避免在高刷新率时时间轴错位
+            //默认使用 Choreographer 跟随屏幕刷新率（>=60Hz）绘制
             updateMethod = danmuUpdateMethod
             //添加关键字过滤器
             registerFilter(mKeywordFilter)
@@ -284,7 +394,8 @@ class DanmuView(
         updateDanmuSize()
         updateDanmuSpeed()
         updateDanmuAlpha()
-        updateDanmuStoke()
+        updateDanmuBold()
+        updateDanmuShadow()
         updateMobileDanmuState()
         updateTopDanmuState()
         updateBottomDanmuState()
@@ -295,15 +406,21 @@ class DanmuView(
 
     fun updateDanmuSize() {
         val progress = PlayerInitializer.Danmu.size / 100f
-        val size = progress * DANMU_MAX_TEXT_SIZE
+        var size = progress * DANMU_MAX_TEXT_SIZE
+        if (mIsPopupMode) {
+            size *= 0.5f
+        }
         mDanmakuContext.setScaleTextSize(size)
     }
 
     fun updateDanmuSpeed() {
-        val progress = PlayerInitializer.Danmu.speed / 100f
-        var speed = DANMU_MAX_TEXT_SPEED * (1 - progress)
-        speed = max(0.1f, speed)
-        mDanmakuContext.setScrollSpeedFactor(speed)
+        val factor = DanmuSyncHelper.resolveScrollSpeedFactor(
+            speedPercent = PlayerInitializer.Danmu.speed,
+            playerType = PlayerInitializer.playerType,
+            playbackSpeed = mPlaybackSpeed,
+            followVideoSpeed = PlayerInitializer.Danmu.speedFollowVideo
+        )
+        mDanmakuContext.setScrollSpeedFactor(factor)
     }
 
     fun updateDanmuAlpha() {
@@ -314,8 +431,27 @@ class DanmuView(
 
     fun updateDanmuStoke() {
         val progress = PlayerInitializer.Danmu.stoke / 100f
-        val stoke = progress * DANMU_MAX_TEXT_STOKE
+        var stoke = progress * DANMU_MAX_TEXT_STOKE
+        if (mIsPopupMode) {
+            stoke *= 0.5f
+        }
         mDanmakuContext.setDanmakuStyle(DANMAKU_STYLE_STROKEN, stoke)
+    }
+
+    fun updateDanmuBold() {
+        mDanmakuContext.setDanmakuBold(PlayerInitializer.Danmu.bold)
+    }
+
+    fun updateDanmuShadow() {
+        val params = ShadowTextCacheStuffer.computeShadowParams(
+            PlayerInitializer.Danmu.shadow,
+            mIsPopupMode
+        )
+        mCacheStuffer.shadowRadius = params.radius
+        mCacheStuffer.shadowOffset = params.offset
+        mCacheStuffer.clearCaches()
+        // 触发 DanmakuContext 清理绘图缓存并重绘当前弹幕
+        updateDanmuStoke()
     }
 
     fun updateMobileDanmuState() {
@@ -331,7 +467,13 @@ class DanmuView(
     }
 
     fun updateOffsetTime() {
-        seekTo(currentTime, mControlWrapper.isPlaying())
+        val basePosition = if (this::mControlWrapper.isInitialized) {
+            mControlWrapper.getCurrentPosition()
+        } else {
+            currentTime
+        }
+        val isPlaying = this::mControlWrapper.isInitialized && mControlWrapper.isPlaying()
+        seekTo(basePosition, isPlaying)
     }
 
     fun updateMaxLine() {
@@ -417,12 +559,94 @@ class DanmuView(
         addDanmaku(danmaku)
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        registerDisplayListener()
+    }
+
+    override fun onDetachedFromWindow() {
+        unregisterDisplayListener()
+        super.onDetachedFromWindow()
+    }
+
+    override fun showFPS(show: Boolean) {
+        mShowRealFps = show
+        if (!show) {
+            mRealDrawTimesNanos.clear()
+        }
+        super.showFPS(false)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (mShowRealFps && isShown && handler != null) {
+            val nowNanos = android.os.SystemClock.elapsedRealtimeNanos()
+            mRealDrawTimesNanos.addLast(nowNanos)
+            while (mRealDrawTimesNanos.size > MAX_FPS_SAMPLES) {
+                mRealDrawTimesNanos.removeFirst()
+            }
+            val fps = DisplayRefreshRateHelper.computeWallClockFps(mRealDrawTimesNanos)
+            val text = String.format(
+                Locale.getDefault(),
+                "fps %.2f,time:%d s",
+                fps,
+                currentTime / 1000L
+            )
+            DrawHelper.drawFPS(canvas, text)
+        }
+    }
+
     fun setSpeed(speed: Float) {
-        mDanmakuContext.setSpeed(speed)
+        mPlaybackSpeed = if (speed.isFinite() && speed > 0f) speed else 1f
+        mDanmakuContext.setSpeed(
+            DanmuSyncHelper.resolveClockSpeed(PlayerInitializer.playerType, mPlaybackSpeed)
+        )
+        updateDanmuSpeed()
     }
 
     fun setLanguage(language: DanmakuLanguage) {
         mLanguageConverter.setData(language)
+    }
+
+    private fun getCurrentDisplayRefreshRate(): Float {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
+            display?.refreshRate?.let { if (it > 0f) return it }
+        }
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        @Suppress("DEPRECATION")
+        return wm?.defaultDisplay?.refreshRate ?: 0f
+    }
+
+    private fun registerDisplayListener() {
+        if (mDisplayListenerRegistered || Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR1) {
+            return
+        }
+        val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return
+        mLastRefreshRate = getCurrentDisplayRefreshRate()
+        dm.registerDisplayListener(mDisplayListener, null)
+        mDisplayListenerRegistered = true
+    }
+
+    private fun unregisterDisplayListener() {
+        if (!mDisplayListenerRegistered || Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR1) {
+            return
+        }
+        val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return
+        dm.unregisterDisplayListener(mDisplayListener)
+        mDisplayListenerRegistered = false
+    }
+
+    private fun refreshRenderingConfigs() {
+        if (mDanmakuContext.updateMethod != 0.toByte()) {
+            return
+        }
+        val drawHandler = handler ?: return
+        val method = sInitRenderingConfigsMethod ?: return
+        drawHandler.post {
+            runCatching {
+                method.invoke(drawHandler)
+            }
+        }
     }
 
     private fun notifyFilterChanged() {

@@ -167,4 +167,43 @@ class MpvSubtitleHelperTest {
         assertEquals("外挂: episode01.sc.ass [ASS]", beans[2].name)
         assertEquals("字幕 #4 [PGS]", beans[3].name)
     }
+
+    @Test
+    fun resolveHwDecAndCacheLimitsForBitness() {
+        assertEquals(
+            "mediacodec,mediacodec-copy",
+            MpvOptionHelper.resolveHwDec(com.xyoye.data_component.enums.MpvHwDec.AUTO_COPY, is64Bit = true)
+        )
+        assertEquals(
+            "mediacodec-copy",
+            MpvOptionHelper.resolveHwDec(com.xyoye.data_component.enums.MpvHwDec.AUTO_COPY, is64Bit = false)
+        )
+        assertEquals(
+            "mediacodec,mediacodec-copy",
+            MpvOptionHelper.resolveHwDec(com.xyoye.data_component.enums.MpvHwDec.MEDIACODEC, is64Bit = true)
+        )
+        assertEquals(
+            "mediacodec,mediacodec-copy",
+            MpvOptionHelper.resolveHwDec(com.xyoye.data_component.enums.MpvHwDec.MEDIACODEC, is64Bit = false)
+        )
+        assertEquals(
+            "mediacodec-copy",
+            MpvOptionHelper.resolveHwDec(com.xyoye.data_component.enums.MpvHwDec.MEDIACODEC_COPY, is64Bit = true)
+        )
+        assertEquals(
+            "mediacodec-copy",
+            MpvOptionHelper.resolveHwDec(com.xyoye.data_component.enums.MpvHwDec.MEDIACODEC_COPY, is64Bit = false)
+        )
+        assertEquals(
+            "no",
+            MpvOptionHelper.resolveHwDec(com.xyoye.data_component.enums.MpvHwDec.SOFTWARE, is64Bit = true)
+        )
+        assertEquals(
+            "no",
+            MpvOptionHelper.resolveHwDec(com.xyoye.data_component.enums.MpvHwDec.SOFTWARE, is64Bit = false)
+        )
+
+        assertEquals("64MiB" to "32MiB", MpvOptionHelper.resolveDemuxerCacheLimits(is64Bit = true))
+        assertEquals("24MiB" to "12MiB", MpvOptionHelper.resolveDemuxerCacheLimits(is64Bit = false))
+    }
 }

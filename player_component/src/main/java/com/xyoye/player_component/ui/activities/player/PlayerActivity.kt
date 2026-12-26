@@ -51,6 +51,7 @@ import com.xyoye.data_component.enums.VLCHWDecode
 import com.xyoye.data_component.enums.VLCPixelFormat
 import com.xyoye.player.DanDanVideoPlayer
 import com.xyoye.player.controller.VideoController
+import com.xyoye.player.controller.danmu.DisplayRefreshRateHelper
 import com.xyoye.player.info.PlayerInitializer
 import com.xyoye.player_component.BR
 import com.xyoye.player_component.R
@@ -123,6 +124,8 @@ class PlayerActivity : BaseActivity<PlayerViewModel, ActivityPlayerBinding>(),
 
         initPlayerConfig()
 
+        DisplayRefreshRateHelper.applyHighRefreshRate(this)
+
         initPlayer()
 
         initListener()
@@ -148,6 +151,7 @@ class PlayerActivity : BaseActivity<PlayerViewModel, ActivityPlayerBinding>(),
         }
 
         exitPopupMode()
+        DisplayRefreshRateHelper.applyHighRefreshRate(this)
         danDanPlayer.onHostResume()
     }
 
@@ -426,8 +430,11 @@ private fun updatePlayer(source: BaseVideoSource) {
         //弹幕配置
         PlayerInitializer.Danmu.size = DanmuConfig.getDanmuSize()
         PlayerInitializer.Danmu.speed = DanmuConfig.getDanmuSpeed()
+        PlayerInitializer.Danmu.speedFollowVideo = DanmuConfig.isDanmuSpeedFollowVideo()
         PlayerInitializer.Danmu.alpha = DanmuConfig.getDanmuAlpha()
         PlayerInitializer.Danmu.stoke = DanmuConfig.getDanmuStoke()
+        PlayerInitializer.Danmu.bold = DanmuConfig.isDanmuBold()
+        PlayerInitializer.Danmu.shadow = DanmuConfig.getDanmuShadow()
         PlayerInitializer.Danmu.topDanmu = DanmuConfig.isShowTopDanmu()
         PlayerInitializer.Danmu.mobileDanmu = DanmuConfig.isShowMobileDanmu()
         PlayerInitializer.Danmu.bottomDanmu = DanmuConfig.isShowBottomDanmu()
@@ -581,6 +588,7 @@ private fun updatePlayer(source: BaseVideoSource) {
                     RemoteControlResult.failure(400, "position 参数无效")
                 } else {
                     danDanPlayer.seekTo(position)
+                    videoController.getDanmuController().seekTo(position, danDanPlayer.isPlaying())
                     RemoteControlResult.success()
                 }
             }
@@ -593,6 +601,7 @@ private fun updatePlayer(source: BaseVideoSource) {
                     val current = danDanPlayer.getCurrentPosition()
                     val target = (current + offset).coerceIn(0L, duration)
                     danDanPlayer.seekTo(target)
+                    videoController.getDanmuController().seekTo(target, danDanPlayer.isPlaying())
                     RemoteControlResult.success()
                 }
             }
@@ -603,6 +612,8 @@ private fun updatePlayer(source: BaseVideoSource) {
                 } else {
                     danDanPlayer.setSpeed(speed)
                     PlayerConfig.putNewVideoSpeed(speed)
+                    PlayerInitializer.Player.videoSpeed = speed
+                    videoController.getDanmuController().setSpeed(speed)
                     RemoteControlResult.success()
                 }
             }

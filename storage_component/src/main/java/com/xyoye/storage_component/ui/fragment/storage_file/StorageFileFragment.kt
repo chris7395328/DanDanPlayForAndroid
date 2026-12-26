@@ -14,11 +14,19 @@ import com.xyoye.storage_component.ui.activities.storage_file.StorageFileActivit
 class StorageFileFragment :
     BaseFragment<StorageFileFragmentViewModel, FragmentStorageFileBinding>() {
 
-    private val directory: StorageFile? by lazy { ownerActivity.directory }
+    private var mDirectory: StorageFile? = null
+
+    fun initDirectory(dir: StorageFile?) {
+        mDirectory = dir
+    }
+
+    fun currentDirectory(): StorageFile? = mDirectory
 
     companion object {
 
-        fun newInstance() = StorageFileFragment()
+        fun newInstance(directory: StorageFile? = null) = StorageFileFragment().apply {
+            initDirectory(directory)
+        }
     }
 
     private val ownerActivity by lazy {
@@ -50,10 +58,10 @@ class StorageFileFragment :
 
         dataBinding.refreshLayout.setColorSchemeResources(R.color.theme)
         dataBinding.refreshLayout.setOnRefreshListener {
-            viewModel.listFile(directory, refresh = true)
+            viewModel.listFile(mDirectory, refresh = true)
         }
 
-        viewModel.listFile(directory)
+        viewModel.listFile(mDirectory)
     }
 
     override fun onResume() {

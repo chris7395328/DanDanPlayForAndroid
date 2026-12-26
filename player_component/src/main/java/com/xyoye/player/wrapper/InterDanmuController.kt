@@ -30,6 +30,16 @@ interface InterDanmuController : InterVideoTrack {
     fun updateDanmuStoke()
 
     /**
+     * 更新弹幕文字加粗状态
+     */
+    fun updateDanmuBold()
+
+    /**
+     * 更新弹幕文字阴影强度
+     */
+    fun updateDanmuShadow()
+
+    /**
      * 更新弹幕偏移时间
      */
     fun updateDanmuOffsetTime()

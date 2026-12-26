@@ -71,6 +71,10 @@ object AppConfigTable {
     var storageSortDirectoryFirst: Boolean = true
 
     @MMKVFiled
+    //按路径保存的文件排序配置（序列化映射）
+    var storageSortPathMap: String = ""
+
+    @MMKVFiled
     //播放历史排序类型
     var historySortType: Int = HistorySort.TIME.value
 

@@ -6,6 +6,8 @@ package com.xyoye.data_component.enums
 enum class MpvHwDec(val value: String) {
     AUTO_COPY("mediacodec,mediacodec-copy"),
 
+    MEDIACODEC("mediacodec"),
+
     MEDIACODEC_COPY("mediacodec-copy"),
 
     SOFTWARE("no");

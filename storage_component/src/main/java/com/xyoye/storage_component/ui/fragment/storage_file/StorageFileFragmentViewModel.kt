@@ -32,6 +32,9 @@ class StorageFileFragmentViewModel : BaseViewModel() {
 
     lateinit var storage: Storage
 
+    // 当前打开的目录
+    private var currentDirectory: StorageFile? = null
+
     //当前媒体库中最后一次播放记录
     private var storageLastPlay: PlayHistoryEntity? = null
 
@@ -45,6 +48,7 @@ class StorageFileFragmentViewModel : BaseViewModel() {
      * 展开文件夹
      */
     fun listFile(directory: StorageFile?, refresh: Boolean = false) {
+        currentDirectory = directory
         viewModelScope.launch(Dispatchers.IO) {
             val target = directory ?: storage.getRootFile()
             if (target == null) {
@@ -54,10 +58,11 @@ class StorageFileFragmentViewModel : BaseViewModel() {
                 return@launch
             }
 
+            val pathKey = StorageSortOption.buildPathKey(storage, directory)
             refreshStorageLastPlay()
             storage.openDirectory(target, refresh)
                 .filter { isDisplayFile(it) }
-                .sortedWith(StorageSortOption.comparator())
+                .sortedWith(StorageSortOption.comparator(pathKey))
                 .map { updateStorageFileHistory(it, getHistory(it)) }
                 .apply { _fileLiveData.postValue(this) }
                 .also { filesSnapshot = it }
@@ -70,9 +75,10 @@ class StorageFileFragmentViewModel : BaseViewModel() {
     fun changeSortOption() {
         viewModelScope.launch(Dispatchers.IO) {
             val currentFiles = _fileLiveData.value ?: return@launch
+            val pathKey = StorageSortOption.buildPathKey(storage, currentDirectory)
             mutableListOf<StorageFile>()
                 .plus(currentFiles)
-                .sortedWith(StorageSortOption.comparator())
+                .sortedWith(StorageSortOption.comparator(pathKey))
                 .apply { _fileLiveData.postValue(this) }
                 .also { filesSnapshot = it }
         }
@@ -85,10 +91,11 @@ class StorageFileFragmentViewModel : BaseViewModel() {
         //媒体库支持文件搜索，由媒体库处理搜索
         if (storage.supportSearch()) {
             viewModelScope.launch(Dispatchers.IO) {
+                val pathKey = StorageSortOption.buildPathKey(storage, currentDirectory)
                 refreshStorageLastPlay()
                 storage.search(text)
                     .filter { isDisplayFile(it) }
-                    .sortedWith(StorageSortOption.comparator())
+                    .sortedWith(StorageSortOption.comparator(pathKey))
                     .map { updateStorageFileHistory(it, getHistory(it)) }
                     .let { _fileLiveData.postValue(it) }
             }

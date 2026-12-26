@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.view.Surface
 import com.xyoye.common_component.utils.SupervisorScope
 import com.xyoye.data_component.bean.VideoTrackBean
@@ -332,9 +333,15 @@ class MpvVideoPlayer(private val mContext: Context) : AbstractVideoPlayer() {
         instance.setOptionString("gpu-context", "android")
         instance.setOptionString("opengl-es", "yes")
 
-        // Hardware decoding (zero-copy mediacodec first, fallback to copy & software)
-        instance.setOptionString("hwdec", PlayerInitializer.Player.mpvHwDec.value)
+        val is64Bit = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) Process.is64Bit() else false
+
+        // Hardware decoding (32-bit AUTO_COPY prefers mediacodec-copy for Android TV stability)
+        instance.setOptionString(
+            "hwdec",
+            MpvOptionHelper.resolveHwDec(PlayerInitializer.Player.mpvHwDec, is64Bit)
+        )
         instance.setOptionString("hwdec-codecs", "all")
+        instance.setOptionString("hwdec-software-fallback", "2")
         instance.setOptionString("vd-lavc-threads", "0")
         instance.setOptionString("vd-lavc-fast", "yes")
 
@@ -364,10 +371,11 @@ class MpvVideoPlayer(private val mContext: Context) : AbstractVideoPlayer() {
 
         // Network & WebDAV caching: use FFmpeg stream_lavf instead of mpv 0.42's stream_curl
         // to avoid regressions on Android WebDAV/HTTPS (unescaped URLs, retries, mbedTLS CA options).
+        val (maxBytes, maxBackBytes) = MpvOptionHelper.resolveDemuxerCacheLimits(is64Bit)
         instance.setOptionString("curl-enabled", "no")
         instance.setOptionString("cache", "yes")
-        instance.setOptionString("demuxer-max-bytes", "64MiB")
-        instance.setOptionString("demuxer-max-back-bytes", "32MiB")
+        instance.setOptionString("demuxer-max-bytes", maxBytes)
+        instance.setOptionString("demuxer-max-back-bytes", maxBackBytes)
         instance.setOptionString("demuxer-readahead-secs", "20")
         instance.setOptionString("network-timeout", "30")
         instance.setOptionString("tls-verify", "no")
@@ -514,6 +522,8 @@ class MpvVideoPlayer(private val mContext: Context) : AbstractVideoPlayer() {
             if (keepPlaying) {
                 isVideoDisabledForBackground = true
                 instance.setPropertyString("vid", "no")
+            } else if (isFileLoaded) {
+                instance.setPropertyBoolean("pause", true)
             }
             if (currentSurface != null) {
                 currentSurface = null
@@ -688,6 +698,7 @@ class MpvVideoPlayer(private val mContext: Context) : AbstractVideoPlayer() {
                 instance.removeObserver(eventObserver)
                 instance.removeLogObserver(logObserver)
                 if (currentSurface != null && isInitialized) {
+                    instance.command(arrayOf("stop"))
                     instance.setPropertyString("vo", "null")
                     instance.setOptionString("force-window", "no")
                     instance.detachSurface()

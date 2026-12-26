@@ -23,6 +23,7 @@ import com.xyoye.common_component.extension.setData
 import com.xyoye.common_component.services.ScreencastProvideService
 import com.xyoye.common_component.storage.Storage
 import com.xyoye.common_component.storage.StorageFactory
+import com.xyoye.common_component.storage.StorageSortOption
 import com.xyoye.common_component.storage.file.StorageFile
 import com.xyoye.common_component.storage.impl.FtpStorage
 import com.xyoye.common_component.utils.SupervisorScope
@@ -227,7 +228,7 @@ class StorageFileActivity : BaseActivity<StorageFileViewModel, ActivityStorageFi
     }
 
     private fun pushFragment(path: StorageFilePath) {
-        val fragment = StorageFileFragment.newInstance()
+        val fragment = StorageFileFragment.newInstance(directory)
         mRouteFragmentMap[path] = fragment
 
         supportFragmentManager.beginTransaction().apply {
@@ -294,11 +295,13 @@ class StorageFileActivity : BaseActivity<StorageFileViewModel, ActivityStorageFi
     }
 
     private fun onDisplayFragmentChanged() {
+        directory = mRouteFragmentMap.values.lastOrNull()?.currentDirectory()
         val newPathData = StorageFilePathAdapter.buildPathData(mRouteFragmentMap)
         dataBinding.pathRv.setData(newPathData)
         dataBinding.pathRv.post {
             dataBinding.pathRv.smoothScrollToPosition(newPathData.size - 1)
         }
+        mMenus?.updateSortItem()
     }
 
     private fun showSelectDeviceDialog(file: StorageFile, devices: List<MediaLibraryEntity>) {
@@ -352,7 +355,20 @@ class StorageFileActivity : BaseActivity<StorageFileViewModel, ActivityStorageFi
      * 改变文件排序
      */
     private fun onSortOptionChanged() {
-        mRouteFragmentMap.values.onEach { it.sort() }
+        mRouteFragmentMap.values.lastOrNull()?.sort()
+    }
+
+    /**
+     * 获取当前展示目录对应的排序配置键
+     */
+    fun currentSortPathKey(): String? {
+        if (this::storage.isInitialized.not()) {
+            return null
+        }
+        return StorageSortOption.buildPathKey(
+            storage,
+            mRouteFragmentMap.values.lastOrNull()?.currentDirectory()
+        )
     }
 
     /**

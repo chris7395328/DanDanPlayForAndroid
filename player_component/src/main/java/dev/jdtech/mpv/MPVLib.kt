@@ -113,13 +113,17 @@ class MPVLib private constructor(private var nativeInstance: Long) {
     private external fun nativeDetachSurface(nativeInstance: Long)
 
     fun command(cmd: Array<String>) {
-        if (!isCreated()) {
-            return
-        }
-        nativeCommand(nativeInstance, cmd)
+        commandWithResult(cmd)
     }
 
-    private external fun nativeCommand(nativeInstance: Long, cmd: Array<String>)
+    fun commandWithResult(cmd: Array<String>): Int {
+        if (!isCreated()) {
+            return MpvError.MPV_ERROR_UNINITIALIZED
+        }
+        return nativeCommand(nativeInstance, cmd)
+    }
+
+    private external fun nativeCommand(nativeInstance: Long, cmd: Array<String>): Int
 
     fun requestLogMessages(minLevel: String): Int {
         if (!isCreated()) {
@@ -151,6 +155,15 @@ class MPVLib private constructor(private var nativeInstance: Long) {
     }
 
     private external fun nativeGetPropertyInt(nativeInstance: Long, property: String): Int?
+
+    fun getPropertyLong(property: String): Long? {
+        if (!isCreated()) {
+            return null
+        }
+        return nativeGetPropertyLong(nativeInstance, property)
+    }
+
+    private external fun nativeGetPropertyLong(nativeInstance: Long, property: String): Long?
 
     fun setPropertyInt(property: String, value: Int) {
         if (!isCreated()) {
@@ -303,6 +316,20 @@ class MPVLib private constructor(private var nativeInstance: Long) {
             o.logMessage(prefix, level, text)
         }
     }
+
+    private fun onPropertyChange(id: Long, value: Any?) {}
+
+    private fun onReply(id: Long, error: Int, result: ByteArray?) {}
+
+    private fun onEvent(
+        eventId: Int,
+        entryId: Long,
+        reason: Int,
+        error: Int,
+        insertId: Long,
+        insertCount: Int,
+        args: Array<String>?
+    ) {}
 
     interface EventObserver {
         fun event(eventId: Int) {}

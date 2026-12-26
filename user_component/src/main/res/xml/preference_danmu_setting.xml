@@ -27,8 +27,14 @@
 
         <SwitchPreference
             android:key="danmu_update_in_choreographer"
-            android:summary="开启后可根据屏幕刷新率自适应的绘制弹幕，观感更佳"
+            android:summary="开启后按屏幕刷新率（60Hz/90Hz/120Hz+）同步绘制弹幕，关闭则回退为固定间隔刷新"
             android:title="弹幕适配高刷新率屏幕"
+            app:icon="@drawable/ic_player_setting_draw_mothed" />
+
+        <SwitchPreference
+            android:key="danmu_speed_follow_video"
+            android:summary="开启后倍速播放时弹幕滚动同步变速；关闭则保持正常滚动速度（时间轴仍与视频同步）"
+            android:title="倍速播放时弹幕滚动跟随倍速"
             app:icon="@drawable/ic_player_setting_draw_mothed" />
 
         <SwitchPreference

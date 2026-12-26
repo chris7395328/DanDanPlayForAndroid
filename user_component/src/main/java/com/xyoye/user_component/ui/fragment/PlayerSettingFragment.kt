@@ -53,8 +53,9 @@ class PlayerSettingFragment : PreferenceFragmentCompat() {
         )
 
         val mpvHwDecData = mapOf(
-            Pair("自动硬解（优先零拷贝）", MpvHwDec.AUTO_COPY.value),
-            Pair("硬解拷贝（兼容模式）", MpvHwDec.MEDIACODEC_COPY.value),
+            Pair("自动硬解（推荐，32位兼容拷贝）", MpvHwDec.AUTO_COPY.value),
+            Pair("硬解无复制（零拷贝，异常自动回退）", MpvHwDec.MEDIACODEC.value),
+            Pair("硬解复制（兼容模式）", MpvHwDec.MEDIACODEC_COPY.value),
             Pair("软解", MpvHwDec.SOFTWARE.value)
         )
 

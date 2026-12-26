@@ -21,6 +21,9 @@
     <string name="text_danmu_speed_tips">弹幕速度</string>
     <string name="text_danmu_alpha_tips">文字透明度</string>
     <string name="text_danmu_project_alpha_tips">文字描边宽度</string>
+    <string name="text_danmu_shadow_tips">文字阴影</string>
+    <string name="text_danmu_bold_tips">字体加粗</string>
+    <string name="text_danmu_speed_follow_video_tips">滚动速度跟随倍速</string>
     <string name="text_danmu_offset_tips">时间调节(秒)</string>
     <string name="text_danmu_offset_reduce">—</string>
     <string name="hint_danmu_offset">请输入偏移时间</string>
