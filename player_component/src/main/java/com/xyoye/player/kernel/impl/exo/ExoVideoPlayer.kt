@@ -71,9 +71,10 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
     private lateinit var mMediaSource: MediaSource
 
     private val is64Bit = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && Process.is64Bit()
+    private val bufferConfig = ExoPlaybackConfig.forArchitecture(is64Bit)
     private val assConfig = AssHandlerConfig(
-        glyphSize = 10000,
-        cacheSize = if (is64Bit) 128 else 64,
+        glyphSize = bufferConfig.assGlyphSize,
+        cacheSize = bufferConfig.assCacheSizeMb,
         maxRenderPixels = if (is64Bit) 2560 * 1440 else 1920 * 1080
     )
     private val assHandler = AssHandler(AssRenderType.OVERLAY_OPEN_GL, assConfig)
@@ -88,7 +89,18 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
         AssOffsetRenderersFactory(mContext, assHandler) { mSubtitleOffsetUs }
     }
     private val mTrackSelector: DefaultTrackSelector by lazy { DefaultTrackSelector(mContext) }
-    private val mLoadControl: LoadControl by lazy { DefaultLoadControl() }
+    private val mLoadControl: LoadControl by lazy {
+        DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                bufferConfig.minBufferMs,
+                bufferConfig.maxBufferMs,
+                bufferConfig.bufferForPlaybackMs,
+                bufferConfig.bufferForPlaybackAfterRebufferMs
+            )
+            .setTargetBufferBytes(bufferConfig.targetBufferBytes)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .build()
+    }
     private lateinit var mSpeedPlaybackParameters: PlaybackParameters
     private lateinit var mMediaSourceEventListener: MediaSourceEventListener
 

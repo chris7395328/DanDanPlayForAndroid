@@ -10,6 +10,7 @@ import com.xyoye.common_component.weight.ToastCenter
 import com.xyoye.data_component.bean.LocalDanmuBean
 import com.xyoye.data_component.data.DanmuEpisodeData
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -21,15 +22,32 @@ class PlayerDanmuViewModel : BaseViewModel() {
     val danmuSearchLiveData = MutableLiveData<List<DanmuEpisodeData>>()
     val downloadDanmuLiveData = MutableLiveData<LocalDanmuBean>()
 
-    fun matchDanmu(videoSource: BaseVideoSource) {
-        viewModelScope.launch(Dispatchers.IO) {
+    private var matchDanmuJob: Job? = null
+
+    fun matchDanmu(
+        videoSource: BaseVideoSource,
+        waitBeforeNetworkMatch: (suspend () -> Unit)? = null
+    ) {
+        matchDanmuJob?.cancel()
+        val videoUrl = videoSource.getVideoUrl()
+        val isHttpSource = videoUrl.startsWith("http://", ignoreCase = true) ||
+            videoUrl.startsWith("https://", ignoreCase = true)
+        matchDanmuJob = viewModelScope.launch(Dispatchers.IO) {
+            if (isHttpSource) {
+                waitBeforeNetworkMatch?.invoke()
+            }
             DanmuSourceFactory.build(videoSource)
                 ?.let {
                     DanmuFinder.instance.downloadMatched(it)
                 }?.let {
-                    loadDanmuLiveData.postValue(videoSource.getVideoUrl() to it)
+                    loadDanmuLiveData.postValue(videoUrl to it)
                 }
         }
+    }
+
+    fun cancelMatchDanmu() {
+        matchDanmuJob?.cancel()
+        matchDanmuJob = null
     }
 
     fun searchDanmu(searchText: String) {

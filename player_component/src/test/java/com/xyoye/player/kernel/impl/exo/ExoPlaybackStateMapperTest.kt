@@ -87,4 +87,25 @@ class ExoPlaybackStateMapperTest {
 
         assertNull(playState)
     }
+
+    @Test
+    fun exoPlaybackConfigTunesBufferAndAssCacheByArchitecture() {
+        val cfg32 = ExoPlaybackConfig.forArchitecture(is64Bit = false)
+        assertEquals(20_000, cfg32.minBufferMs)
+        assertEquals(45_000, cfg32.maxBufferMs)
+        assertEquals(2_000, cfg32.bufferForPlaybackMs)
+        assertEquals(4_000, cfg32.bufferForPlaybackAfterRebufferMs)
+        assertEquals(28 * 1024 * 1024, cfg32.targetBufferBytes)
+        assertEquals(32, cfg32.assCacheSizeMb)
+        assertEquals(5_000, cfg32.assGlyphSize)
+
+        val cfg64 = ExoPlaybackConfig.forArchitecture(is64Bit = true)
+        assertEquals(20_000, cfg64.minBufferMs)
+        assertEquals(45_000, cfg64.maxBufferMs)
+        assertEquals(2_000, cfg64.bufferForPlaybackMs)
+        assertEquals(4_000, cfg64.bufferForPlaybackAfterRebufferMs)
+        assertEquals(64 * 1024 * 1024, cfg64.targetBufferBytes)
+        assertEquals(96, cfg64.assCacheSizeMb)
+        assertEquals(10_000, cfg64.assGlyphSize)
+    }
 }

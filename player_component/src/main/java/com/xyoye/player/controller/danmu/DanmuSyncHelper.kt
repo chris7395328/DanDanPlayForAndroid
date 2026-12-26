@@ -8,6 +8,9 @@ import com.xyoye.data_component.enums.PlayerType
 object DanmuSyncHelper {
 
     const val SYNC_THRESHOLD_MS = 600L
+    const val STEADY_SYNC_THRESHOLD_MS = 900L
+    const val RESUME_SYNC_THRESHOLD_MS = 350L
+    const val SYNC_COOLDOWN_MS = 1_500L
     const val DEFAULT_FIXED_DURATION_MS = 4000L
 
     private const val SLOWEST_ROLLING_DURATION_MS = 10_500f
@@ -17,6 +20,10 @@ object DanmuSyncHelper {
     private const val MAX_WIDTH_SCALE = 1.35f
     private const val MIN_ROLLING_DURATION_MS = 1_500L
     private const val MAX_ROLLING_DURATION_MS = 30_000L
+
+    fun shouldSyncProgress(driftMs: Long, elapsedSinceLastSyncMs: Long): Boolean {
+        return driftMs > STEADY_SYNC_THRESHOLD_MS && elapsedSinceLastSyncMs >= SYNC_COOLDOWN_MS
+    }
 
     /**
      * Resolves the clock speed passed to `DanmakuPlayer.updatePlaySpeed()`.

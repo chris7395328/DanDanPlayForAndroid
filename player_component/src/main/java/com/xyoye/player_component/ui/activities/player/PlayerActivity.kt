@@ -59,8 +59,10 @@ import com.xyoye.player_component.databinding.ActivityPlayerBinding
 import com.xyoye.player_component.utils.BatteryHelper
 import com.xyoye.player_component.widgets.popup.PlayerPopupManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -175,6 +177,7 @@ class PlayerActivity : BaseActivity<PlayerViewModel, ActivityPlayerBinding>(),
     }
 
     override fun onDestroy() {
+        danmuViewModel.cancelMatchDanmu()
         beforePlayExit()
         unregisterReceiver()
         danDanPlayer.release()
@@ -297,6 +300,7 @@ class PlayerActivity : BaseActivity<PlayerViewModel, ActivityPlayerBinding>(),
     }
 
     private fun applyPlaySource(newSource: BaseVideoSource?) {
+        danmuViewModel.cancelMatchDanmu()
         danDanPlayer.recordPlayInfo()
         danDanPlayer.pause()
         danDanPlayer.release()
@@ -353,7 +357,17 @@ private fun updatePlayer(source: BaseVideoSource) {
             && source.getMediaType() != MediaType.FTP_SERVER
             && popupManager.isShowing().not()
         ) {
-            danmuViewModel.matchDanmu(source)
+            danmuViewModel.matchDanmu(source) {
+                val started = withTimeoutOrNull(4_000L) {
+                    while (!withContext(Dispatchers.Main) { danDanPlayer.isPlaying() }) {
+                        delay(200L)
+                    }
+                    true
+                } == true
+                if (started) {
+                    delay(800L)
+                }
+            }
         }
 
         // 视频已绑定字幕，直接加载

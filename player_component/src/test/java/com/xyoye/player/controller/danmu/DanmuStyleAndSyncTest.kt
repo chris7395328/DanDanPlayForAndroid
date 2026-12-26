@@ -167,4 +167,23 @@ class DanmuStyleAndSyncTest {
         val fps120Samples = (0 until 60).map { it * 8_333_333L }
         assertEquals(120f, DisplayRefreshRateHelper.computeWallClockFps(fps120Samples), 0.2f)
     }
+
+    @Test
+    fun alignCacheDimensionRoundsToBucketAndCapsAtMax() {
+        assertEquals(32, DanmuStyleHelper.alignCacheDimension(1, 32, 2048))
+        assertEquals(32, DanmuStyleHelper.alignCacheDimension(32, 32, 2048))
+        assertEquals(64, DanmuStyleHelper.alignCacheDimension(33, 32, 2048))
+        assertEquals(256, DanmuStyleHelper.alignCacheDimension(225, 32, 2048))
+        assertEquals(2048, DanmuStyleHelper.alignCacheDimension(2500, 32, 2048))
+        assertEquals(2016, DanmuStyleHelper.alignCacheDimension(2020, 32, 2020))
+        assertEquals(44, DanmuStyleHelper.alignCacheDimension(41, 4, 512))
+    }
+
+    @Test
+    fun shouldSyncProgressEnforcesThresholdAndCooldown() {
+        assertEquals(false, DanmuSyncHelper.shouldSyncProgress(899L, 2_000L))
+        assertEquals(false, DanmuSyncHelper.shouldSyncProgress(1_200L, 1_499L))
+        assertEquals(true, DanmuSyncHelper.shouldSyncProgress(901L, 1_500L))
+        assertEquals(true, DanmuSyncHelper.shouldSyncProgress(2_000L, 5_000L))
+    }
 }

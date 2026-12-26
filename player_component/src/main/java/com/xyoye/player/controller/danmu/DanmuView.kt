@@ -60,8 +60,9 @@ class DanmuView(
         private const val MAX_FPS_SAMPLES = 60
         private const val INVALID_VALUE = -1L
         private const val SELF_SENT_ID_BASE = 1_000_000_000L
-        private const val CACHE_POOL_32BIT_BYTES = 32 * 1024 * 1024
-        private const val CACHE_POOL_64BIT_BYTES = 64 * 1024 * 1024
+        private const val CACHE_POOL_32BIT_BYTES = 16 * 1024 * 1024
+        private const val CACHE_POOL_64BIT_BYTES = 32 * 1024 * 1024
+        private const val PRE_CACHE_TIME_MS = 1_500L
     }
 
     private lateinit var mControlWrapper: ControlWrapper
@@ -92,9 +93,12 @@ class DanmuView(
     private var mIsPopupMode = false
     private var mAddedTrack: VideoTrackBean? = null
     private var mTrackSelected = false
+    private var mIsDanmuVisible = true
     private var mDanmuLoaded = false
     private var mPlaybackSpeed = 1f
     private var mCloudBlockObserved = false
+    private var mLastSyncElapsedMs = 0L
+    private var mWasBuffering = false
 
     // 真实墙钟 FPS 调试叠加
     private var mShowRealFps = false
@@ -126,8 +130,27 @@ class DanmuView(
                 post {
                     updateAutoMaxCount(newH)
                     updateDanmuTopMargin()
-                    updateDanmuArea()
-                    updateDanmuSpeed()
+                    if (!mDanmuLoaded) {
+                        return@post
+                    }
+                    val newPart = resolveEffectiveScreenPart()
+                    val newRolling = computeRollingDurationMs(newW)
+                    val screenChanged = abs(newPart - mDanmakuConfig.screenPart) > 0.001f
+                    val rollingChanged = newRolling != mDanmakuConfig.rollingDurationMs
+                    if (screenChanged || rollingChanged) {
+                        updateConfig { config ->
+                            config.copy(
+                                screenPart = newPart,
+                                rollingDurationMs = newRolling
+                            ).apply {
+                                if (screenChanged) {
+                                    updateRetainer()
+                                    updateVisibility()
+                                }
+                                updateLayout()
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -136,30 +159,37 @@ class DanmuView(
         syncAllSettingsToEngine()
     }
 
-    private fun buildBaseConfig(): DanmakuConfig {
+    private fun computeRollingDurationMs(
+        viewportWidthPx: Int = akDanmakuView.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+    ): Long {
         val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        return DanmuSyncHelper.resolveRollingDurationMs(
+            speedPercent = PlayerInitializer.Danmu.speed,
+            playerType = PlayerInitializer.playerType,
+            playbackSpeed = mPlaybackSpeed,
+            followVideoSpeed = PlayerInitializer.Danmu.speedFollowVideo,
+            viewportWidthPx = viewportWidthPx,
+            density = density
+        )
+    }
+
+    private fun buildBaseConfig(): DanmakuConfig {
         val densityDpi = resources.displayMetrics.densityDpi
         return DanmakuConfig(
+            preCacheTimeMs = PRE_CACHE_TIME_MS,
             durationMs = DanmuSyncHelper.resolveFixedDurationMs(
                 PlayerInitializer.playerType,
                 mPlaybackSpeed,
                 PlayerInitializer.Danmu.speedFollowVideo
             ),
-            rollingDurationMs = DanmuSyncHelper.resolveRollingDurationMs(
-                speedPercent = PlayerInitializer.Danmu.speed,
-                playerType = PlayerInitializer.playerType,
-                playbackSpeed = mPlaybackSpeed,
-                followVideoSpeed = PlayerInitializer.Danmu.speedFollowVideo,
-                viewportWidthPx = akDanmakuView.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels,
-                density = density
-            ),
+            rollingDurationMs = computeRollingDurationMs(),
             textSizeScale = DanmuStyleHelper.computeTextSizeScale(PlayerInitializer.Danmu.size, mIsPopupMode),
             timeFactor = DanmuSyncHelper.resolveClockSpeed(PlayerInitializer.playerType, mPlaybackSpeed),
             screenPart = resolveEffectiveScreenPart(),
             alpha = (PlayerInitializer.Danmu.alpha.coerceIn(0, 100) / 100f),
             bold = PlayerInitializer.Danmu.bold,
             density = densityDpi,
-            visibility = true,
+            visibility = mTrackSelected && mIsDanmuVisible,
             allowOverlap = PlayerInitializer.Danmu.allowOverlap,
             dataFilter = mDataFilters
         )
@@ -180,21 +210,40 @@ class DanmuView(
                 release()
             }
 
-            PlayState.STATE_PLAYING -> {
-                if (mDanmuLoaded) {
-                    applyPendingSeek()
-                    mDanmakuPlayer?.start()
-                }
-            }
-
+            PlayState.STATE_PLAYING,
             PlayState.STATE_BUFFERING_PLAYING -> {
-                if (mDanmuLoaded && mControlWrapper.isPlaying()) {
+                if (mDanmuLoaded) {
+                    val hasPendingSeek = mSeekPosition != INVALID_VALUE
                     applyPendingSeek()
-                    mDanmakuPlayer?.start()
+                    if (mWasBuffering && !hasPendingSeek && this::mControlWrapper.isInitialized) {
+                        val player = mDanmakuPlayer
+                        if (player != null) {
+                            val targetMs = DanmuSyncHelper.resolveTargetTimeMs(
+                                mControlWrapper.getCurrentPosition(),
+                                PlayerInitializer.Danmu.offsetPosition
+                            )
+                            if (abs(player.getCurrentTimeMs() - targetMs) > DanmuSyncHelper.RESUME_SYNC_THRESHOLD_MS) {
+                                mDuplicateMergeFilter.reset()
+                                mDensityAndLineFilter.reset()
+                                player.seekTo(targetMs)
+                                mLastSyncElapsedMs = SystemClock.elapsedRealtime()
+                            }
+                        }
+                    }
+                    mWasBuffering = false
+                    if (playState == PlayState.STATE_PLAYING || (this::mControlWrapper.isInitialized && mControlWrapper.isPlaying())) {
+                        mDanmakuPlayer?.start()
+                    }
                 }
             }
 
-            PlayState.STATE_BUFFERING_PAUSED,
+            PlayState.STATE_BUFFERING_PAUSED -> {
+                mWasBuffering = true
+                if (mDanmuLoaded) {
+                    mDanmakuPlayer?.pause()
+                }
+            }
+
             PlayState.STATE_COMPLETED,
             PlayState.STATE_ERROR,
             PlayState.STATE_PAUSED -> {
@@ -213,9 +262,11 @@ class DanmuView(
             return
         }
         val player = mDanmakuPlayer ?: return
+        val now = SystemClock.elapsedRealtime()
         val targetMs = DanmuSyncHelper.resolveTargetTimeMs(position, PlayerInitializer.Danmu.offsetPosition)
         val driftMs = abs(player.getCurrentTimeMs() - targetMs)
-        if (driftMs > DanmuSyncHelper.SYNC_THRESHOLD_MS) {
+        if (DanmuSyncHelper.shouldSyncProgress(driftMs, now - mLastSyncElapsedMs)) {
+            mLastSyncElapsedMs = now
             mDuplicateMergeFilter.reset()
             mDensityAndLineFilter.reset()
             player.seekTo(targetMs)
@@ -240,6 +291,8 @@ class DanmuView(
         mLoadJob?.cancel()
         mLoadJob = null
         mPlaybackSpeed = 1f
+        mLastSyncElapsedMs = 0L
+        mWasBuffering = false
         mRealDrawTimesNanos.clear()
         mAddedTrack = null
         mDanmuLoaded = false
@@ -259,6 +312,7 @@ class DanmuView(
             timeMs,
             PlayerInitializer.Danmu.offsetPosition
         )
+        mLastSyncElapsedMs = SystemClock.elapsedRealtime()
         mDuplicateMergeFilter.reset()
         mDensityAndLineFilter.reset()
         if (mDanmuLoaded) {
@@ -275,6 +329,7 @@ class DanmuView(
 
     private fun applyPendingSeek() {
         if (mSeekPosition != INVALID_VALUE) {
+            mLastSyncElapsedMs = SystemClock.elapsedRealtime()
             mDuplicateMergeFilter.reset()
             mDensityAndLineFilter.reset()
             mDanmakuPlayer?.seekTo(mSeekPosition)
@@ -311,10 +366,20 @@ class DanmuView(
     }
 
     private fun initAndStartPlayer(items: List<DanmakuItemData>) {
-        syncAllSettingsToEngine()
-        mDanmakuConfig = buildBaseConfig().apply {
-            visibility = mTrackSelected
+        if (this::mControlWrapper.isInitialized) {
+            val speed = mControlWrapper.getSpeed()
+            mPlaybackSpeed = if (speed.isFinite() && speed > 0f) speed else 1f
+        } else {
+            mPlaybackSpeed = 1f
         }
+
+        syncAllSettingsToEngine()
+        updateDanmuTopMargin()
+        updateAutoMaxCount(akDanmakuView.height.takeIf { it > 0 } ?: height)
+        mDanmakuConfig = buildBaseConfig()
+
+        // Keep akDanmakuView VISIBLE whenever DanmakuPlayer runs so ActionThread never stalls on drawSemaphore.
+        akDanmakuView.visibility = View.VISIBLE
 
         val player = DanmakuPlayer(mRenderer)
         mDanmakuPlayer = player
@@ -322,14 +387,11 @@ class DanmuView(
         player.updateData(items)
         player.start(mDanmakuConfig)
         mDanmuLoaded = true
-        akDanmakuView.visibility = if (mTrackSelected) View.VISIBLE else View.INVISIBLE
 
-        updateDanmuTopMargin()
-        updateAutoMaxCount(akDanmakuView.height.takeIf { it > 0 } ?: height)
+        val clockSpeed = DanmuSyncHelper.resolveClockSpeed(PlayerInitializer.playerType, mPlaybackSpeed)
+        player.updatePlaySpeed(clockSpeed)
 
         if (this::mControlWrapper.isInitialized) {
-            val speed = mControlWrapper.getSpeed()
-            setSpeed(speed)
             val target = if (mSeekPosition != INVALID_VALUE) {
                 mSeekPosition.also { mSeekPosition = INVALID_VALUE }
             } else {
@@ -338,9 +400,12 @@ class DanmuView(
                     PlayerInitializer.Danmu.offsetPosition
                 )
             }
-            mDuplicateMergeFilter.reset()
-            mDensityAndLineFilter.reset()
-            player.seekTo(target)
+            if (target > 0L) {
+                mLastSyncElapsedMs = SystemClock.elapsedRealtime()
+                mDuplicateMergeFilter.reset()
+                mDensityAndLineFilter.reset()
+                player.seekTo(target)
+            }
             if (!mControlWrapper.isPlaying()) {
                 player.pause()
             }
@@ -400,6 +465,7 @@ class DanmuView(
 
     fun setTrackSelected(selected: Boolean) {
         mTrackSelected = selected
+        mIsDanmuVisible = selected
         setDanmuVisible(selected)
     }
 
@@ -407,11 +473,15 @@ class DanmuView(
         if (!mTrackSelected) {
             return
         }
-        setDanmuVisible(!akDanmakuView.isVisible)
+        mIsDanmuVisible = !mIsDanmuVisible
+        setDanmuVisible(mIsDanmuVisible)
     }
 
     private fun setDanmuVisible(visible: Boolean) {
-        akDanmakuView.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+        // Control visibility via DanmakuConfig.visibility so akDanmakuView keeps drawing and never deadlocks ActionThread.
+        if (mDanmakuPlayer != null && !akDanmakuView.isVisible) {
+            akDanmakuView.visibility = View.VISIBLE
+        }
         updateConfig { config ->
             config.copy(visibility = visible).apply {
                 updateVisibility()
@@ -690,7 +760,7 @@ class DanmuView(
 
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
-        if (mShowRealFps && akDanmakuView.isVisible && mDanmuLoaded) {
+        if (mShowRealFps && mIsDanmuVisible && mDanmuLoaded) {
             val nowNanos = SystemClock.elapsedRealtimeNanos()
             mRealDrawTimesNanos.addLast(nowNanos)
             while (mRealDrawTimesNanos.size > MAX_FPS_SAMPLES) {

@@ -32,11 +32,7 @@ abstract class BaseSettingView<V : ViewDataBinding> @JvmOverloads constructor(
     private val settingLayoutId by lazy { getLayoutId() }
     private val parentView by lazy { this }
 
-    private val defaultSettingWidth: Float = when (settingGravity) {
-        Gravity.END -> dp2px(300).toFloat()
-        Gravity.START -> -dp2px(300).toFloat()
-        else -> throw IllegalArgumentException("Illegal setting view gravity: ${javaClass.simpleName}")
-    }
+    private var isShowing = false
 
     protected val viewBinding = DataBindingUtil.inflate<V>(
         LayoutInflater.from(context),
@@ -53,40 +49,69 @@ abstract class BaseSettingView<V : ViewDataBinding> @JvmOverloads constructor(
         return this
     }
 
+    private fun resolveHiddenTranslationX(): Float {
+        val root = viewBinding.root
+        val measuredWidth = if (root.width > 0) root.width else root.measuredWidth
+        val layoutParamWidth = root.layoutParams?.width ?: 0
+        return SettingPanelLayoutHelper.computeHiddenTranslationX(
+            gravity = settingGravity,
+            measuredWidthPx = measuredWidth,
+            layoutParamWidthPx = layoutParamWidth,
+            fallbackWidthPx = dp2px(320)
+        )
+    }
+
     override fun onSettingVisibilityChanged(isVisible: Boolean) {
+        val root = viewBinding.root
+        ViewCompat.animate(root).setListener(null).cancel()
+
         if (isVisible) {
-            ViewCompat.animate(viewBinding.root)
+            isShowing = true
+            if (root.visibility != View.VISIBLE) {
+                root.translationX = resolveHiddenTranslationX()
+                root.visibility = View.VISIBLE
+            }
+            ViewCompat.animate(root)
                 .translationX(0f)
-                .setDuration(500)
+                .setDuration(300)
                 .setListener(object : ViewPropertyAnimatorListener {
                     override fun onAnimationStart(view: View) {
                         onViewShow()
                     }
 
                     override fun onAnimationEnd(view: View) {
-                        onViewShowed()
+                        ViewCompat.animate(root).setListener(null)
+                        if (isShowing) {
+                            onViewShowed()
+                        }
                     }
 
                     override fun onAnimationCancel(view: View) {
-                        onViewHide()
+                        ViewCompat.animate(root).setListener(null)
                     }
                 })
                 .start()
         } else {
-            ViewCompat.animate(viewBinding.root)
-                .translationX(defaultSettingWidth)
-                .setDuration(500)
+            isShowing = false
+            val targetX = resolveHiddenTranslationX()
+            ViewCompat.animate(root)
+                .translationX(targetX)
+                .setDuration(300)
                 .setListener(object : ViewPropertyAnimatorListener {
                     override fun onAnimationStart(view: View) {
                         onViewHide()
                     }
 
                     override fun onAnimationEnd(view: View) {
-
+                        ViewCompat.animate(root).setListener(null)
+                        if (!isShowing) {
+                            root.translationX = resolveHiddenTranslationX()
+                            root.visibility = View.INVISIBLE
+                        }
                     }
 
                     override fun onAnimationCancel(view: View) {
-
+                        ViewCompat.animate(root).setListener(null)
                     }
                 })
                 .start()
@@ -94,7 +119,7 @@ abstract class BaseSettingView<V : ViewDataBinding> @JvmOverloads constructor(
     }
 
     override fun isSettingShowing(): Boolean {
-        return viewBinding.root.translationX == 0f
+        return isShowing
     }
 
     override fun onVisibilityChanged(isVisible: Boolean) {

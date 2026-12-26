@@ -4,6 +4,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.os.Build
+import android.os.Process
 import android.text.TextPaint
 import android.util.LruCache
 import androidx.core.math.MathUtils.clamp
@@ -18,8 +20,9 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
- * Thread-safe AkDanmaku renderer supporting stroke, shadow, bold, line spacing,
- * popup mode scaling, OpenCC SC/TC conversion, and self-sent underline styling.
+ * Thread-safe AkDanmaku renderer supporting stroke, fast offset drop shadow, bold,
+ * line spacing, popup mode scaling, OpenCC SC/TC conversion, bucketed cache sizing,
+ * and self-sent underline styling.
  */
 class DanDanAkRenderer : SimpleRenderer() {
 
@@ -36,6 +39,13 @@ class DanDanAkRenderer : SimpleRenderer() {
             strokeCap = Paint.Cap.ROUND
             isAntiAlias = true
         }
+        val shadowPaint = TextPaint().apply {
+            color = Color.BLACK
+            style = Paint.Style.FILL
+            strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
+            isAntiAlias = true
+        }
         val selfUnderlinePaint = Paint().apply {
             color = Color.GREEN
             style = Paint.Style.STROKE
@@ -48,6 +58,9 @@ class DanDanAkRenderer : SimpleRenderer() {
     }
 
     private val textConvertCache = object : LruCache<String, String>(512) {}
+
+    private val maxCacheWidthPx =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && Process.is64Bit()) 3840 else 2048
 
     @Volatile
     var strokePercent: Int = 20
@@ -119,6 +132,10 @@ class DanDanAkRenderer : SimpleRenderer() {
         bundle.strokePaint.typeface = typeface
         bundle.strokePaint.strokeWidth = strokeWidth
 
+        bundle.shadowPaint.textSize = textSize
+        bundle.shadowPaint.typeface = typeface
+        bundle.shadowPaint.strokeWidth = strokeWidth
+
         bundle.selfUnderlinePaint.strokeWidth = (2f * density).coerceAtLeast(2f)
         return strokeWidth
     }
@@ -128,8 +145,7 @@ class DanDanAkRenderer : SimpleRenderer() {
         displayer: DanmakuDisplayer,
         config: DanmakuConfig
     ) {
-        val bundle = paintBundleLocal.get() ?: return
-        configurePaints(bundle, item, displayer, config)
+        // draw() configures ThreadLocal PaintBundle once to avoid redundant work during cache-miss fallback.
     }
 
     override fun measure(
@@ -143,7 +159,8 @@ class DanDanAkRenderer : SimpleRenderer() {
         val density = displayer.density.coerceAtLeast(1f)
 
         val shadow = DanmuStyleHelper.computeShadowParams(shadowPercent, isPopupMode)
-        val shadowExtra = if (shadow.radius > 0f) ceil(shadow.radius) * 2f + ceil(shadow.offset) else 0f
+        val shadowOffset = if (shadow.radius > 0f) shadow.offset.coerceAtLeast(1f * density) else 0f
+        val shadowExtra = if (shadowOffset > 0f) ceil(shadowOffset) + 2f else 0f
         val strokeExtra = if (strokeWidth > 0f) ceil(strokeWidth) * 2f else 0f
         val lineSpacingPx = DanmuStyleHelper.computeLineSpacingPx(lineSpacingPercent, density, isPopupMode)
 
@@ -156,11 +173,21 @@ class DanDanAkRenderer : SimpleRenderer() {
             0
         }
 
-        val width = (textWidth + BASE_PADDING + strokeExtra + shadowExtra).roundToInt().coerceAtLeast(1)
-        val height = (textHeight + BASE_PADDING + strokeExtra + shadowExtra + lineSpacingPx + selfExtra)
+        val rawWidth = (textWidth + BASE_PADDING + strokeExtra + shadowExtra).roundToInt().coerceAtLeast(1)
+        val rawHeight = (textHeight + BASE_PADDING + strokeExtra + shadowExtra + lineSpacingPx + selfExtra)
             .roundToInt()
             .coerceAtLeast(1)
-        return com.kuaishou.akdanmaku.utils.Size(width, height)
+        val alignedWidth = DanmuStyleHelper.alignCacheDimension(
+            rawWidth,
+            DanmuStyleHelper.CACHE_WIDTH_BUCKET_PX,
+            maxCacheWidthPx
+        )
+        val alignedHeight = DanmuStyleHelper.alignCacheDimension(
+            rawHeight,
+            DanmuStyleHelper.CACHE_HEIGHT_BUCKET_PX,
+            MAX_CACHE_HEIGHT_PX
+        )
+        return com.kuaishou.akdanmaku.utils.Size(alignedWidth, alignedHeight)
     }
 
     override fun draw(
@@ -177,40 +204,26 @@ class DanDanAkRenderer : SimpleRenderer() {
         val lineSpacingPx = DanmuStyleHelper.computeLineSpacingPx(lineSpacingPercent, density, isPopupMode)
 
         val strokePad = if (strokeWidth > 0f) ceil(strokeWidth) else 0f
-        val shadowPad = if (shadow.radius > 0f) ceil(shadow.radius) else 0f
-        val x = BASE_PADDING * 0.5f + strokePad + shadowPad
-        val y = BASE_PADDING * 0.5f + strokePad + shadowPad + lineSpacingPx * 0.5f - bundle.textPaint.ascent()
+        val x = BASE_PADDING * 0.5f + strokePad
+        val y = BASE_PADDING * 0.5f + strokePad + lineSpacingPx * 0.5f - bundle.textPaint.ascent()
 
         val hasStroke = strokeWidth > 0f
         val hasShadow = shadow.radius > 0f
         val baseShadowColor = bundle.strokePaint.color
 
-        if (hasStroke) {
-            if (hasShadow) {
-                val shadowColor = DanmuStyleHelper.computeShadowColor(baseShadowColor, bundle.strokePaint.alpha)
-                bundle.strokePaint.setShadowLayer(shadow.radius, shadow.offset, shadow.offset, shadowColor)
-            }
-            try {
-                canvas.drawText(text, x, y, bundle.strokePaint)
-            } finally {
-                if (hasShadow) {
-                    bundle.strokePaint.clearShadowLayer()
-                }
-            }
+        if (hasShadow) {
+            val shadowDx = shadow.offset.coerceAtLeast(1f * density)
+            val shadowColor = DanmuStyleHelper.computeShadowColor(baseShadowColor, bundle.textPaint.alpha)
+            bundle.shadowPaint.color = shadowColor
+            bundle.shadowPaint.style = if (hasStroke) Paint.Style.FILL_AND_STROKE else Paint.Style.FILL
+            canvas.drawText(text, x + shadowDx, y + shadowDx, bundle.shadowPaint)
         }
 
-        val applyShadowOnFill = hasShadow && !hasStroke
-        if (applyShadowOnFill) {
-            val shadowColor = DanmuStyleHelper.computeShadowColor(baseShadowColor, bundle.textPaint.alpha)
-            bundle.textPaint.setShadowLayer(shadow.radius, shadow.offset, shadow.offset, shadowColor)
+        if (hasStroke) {
+            canvas.drawText(text, x, y, bundle.strokePaint)
         }
-        try {
-            canvas.drawText(text, x, y, bundle.textPaint)
-        } finally {
-            if (applyShadowOnFill) {
-                bundle.textPaint.clearShadowLayer()
-            }
-        }
+
+        canvas.drawText(text, x, y, bundle.textPaint)
 
         if (item.data.danmakuStyle == DanmakuItemData.DANMAKU_STYLE_SELF_SEND) {
             val textWidth = bundle.textPaint.measureText(text)
@@ -230,6 +243,7 @@ class DanDanAkRenderer : SimpleRenderer() {
     companion object {
         private const val BASE_SIZE_FACTOR = 0.72f
         private const val BASE_PADDING = 6f
+        private const val MAX_CACHE_HEIGHT_PX = 512
         private const val OPAQUE_BLACK = 0xFF000000.toInt()
     }
 }

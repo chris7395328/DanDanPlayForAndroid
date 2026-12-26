@@ -52,7 +52,9 @@ class SettingController(
 
         val settingView = getSettingView(viewType, extra)
         if (settingView.isSettingShowing().not()) {
-            showingSettingViews.add(settingView)
+            if (!showingSettingViews.contains(settingView)) {
+                showingSettingViews.add(settingView)
+            }
             settingView.onSettingVisibilityChanged(true)
         }
     }
@@ -63,8 +65,8 @@ class SettingController(
             val view = iterator.next()
             if (view.isSettingShowing()) {
                 view.onSettingVisibilityChanged(false)
-                iterator.remove()
             }
+            iterator.remove()
         }
     }
 

@@ -90,11 +90,29 @@ object DanmuStyleHelper {
         return min(areaPart, linePart)
     }
 
+    const val CACHE_WIDTH_BUCKET_PX = 32
+    const val CACHE_HEIGHT_BUCKET_PX = 4
+
     fun computeTopMarginPx(topMarginPercent: Int, containerHeightPx: Int): Int {
         val clamped = topMarginPercent.coerceIn(0, 100)
         if (clamped == 0 || containerHeightPx <= 0) {
             return 0
         }
         return ((clamped / 100f) * (containerHeightPx * MAX_TOP_MARGIN_RATIO)).toInt()
+    }
+
+    /**
+     * Rounds cache dimensions up to discrete bucket multiples so AkDanmaku's DrawingCachePool
+     * (which requires cache.size - request.size < 5) achieves high bitmap reuse across danmaku items.
+     */
+    fun alignCacheDimension(rawPx: Int, bucketPx: Int, maxPx: Int): Int {
+        val safeBucket = bucketPx.coerceAtLeast(1)
+        val safeMax = maxPx.coerceAtLeast(safeBucket)
+        val clamped = rawPx.coerceIn(1, safeMax)
+        val rounded = ((clamped + safeBucket - 1) / safeBucket) * safeBucket
+        if (rounded <= safeMax) {
+            return rounded
+        }
+        return (safeMax / safeBucket) * safeBucket
     }
 }

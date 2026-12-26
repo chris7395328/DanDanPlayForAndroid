@@ -102,6 +102,8 @@ object ExoMediaSourceHelper {
     private fun createHttpDataSourceFactory(headers: Map<String, String>?): DefaultHttpDataSource.Factory {
         val factory = DefaultHttpDataSource.Factory()
             .setUserAgent(mUserAgent)
+            .setConnectTimeoutMs(ExoPlaybackConfig.HTTP_CONNECT_TIMEOUT_MS)
+            .setReadTimeoutMs(ExoPlaybackConfig.HTTP_READ_TIMEOUT_MS)
             .setAllowCrossProtocolRedirects(true)
         if (!headers.isNullOrEmpty()) {
             headers.entries.find { it.key.equals("User-Agent", ignoreCase = true) }?.let {

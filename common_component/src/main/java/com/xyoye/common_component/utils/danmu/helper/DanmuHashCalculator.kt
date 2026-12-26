@@ -12,7 +12,7 @@ import java.security.MessageDigest
 object DanmuHashCalculator {
 
     // 匹配弹幕时，计算Hash需要的文件大小
-    private const val HASH_CALCULATE_SIZE = 16 * 1024 * 1024
+    const val HASH_CALCULATE_SIZE = 16 * 1024 * 1024
 
     // 计算Hash每次读取的数据大小
     private const val HASH_BUFFER_SIZE = 256 * 1024
