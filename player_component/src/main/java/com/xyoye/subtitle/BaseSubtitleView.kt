@@ -43,7 +43,6 @@ open class BaseSubtitleView @JvmOverloads constructor(
         style = Paint.Style.FILL_AND_STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
-        setShadowLayer(3f, 1f, 1f, Color.GRAY)
     }
     private val mTextBounds = Rect()
 
@@ -53,14 +52,10 @@ open class BaseSubtitleView @JvmOverloads constructor(
     //顶部字幕
     private val mTopSubtitles = mutableListOf<SubtitleText>()
 
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        setLayerType(LAYER_TYPE_SOFTWARE, null)
-    }
-
     override fun onDraw(canvas: Canvas) {
-        //绘制前，清除上一次的字幕
-        clearSubtitle(canvas)
+        if (mBottomSubtitles.isEmpty() && mTopSubtitles.isEmpty()) {
+            return
+        }
 
         //底部字幕倒序绘制，从下往上绘制
         var mSubtitleY = measuredHeight - dp2px(10f)
@@ -94,14 +89,8 @@ open class BaseSubtitleView @JvmOverloads constructor(
         super.onDraw(canvas)
     }
 
-    private fun clearSubtitle(canvas: Canvas) {
-        val paint = Paint()
-        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
-        canvas.drawPaint(paint)
-        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC)
-    }
-
     fun showSubtitle(subtitleList: List<SubtitleText>) {
+        val wasEmpty = mBottomSubtitles.isEmpty() && mTopSubtitles.isEmpty()
         val subtitleMap = subtitleList.groupBy { it.top }
 
         mBottomSubtitles.clear()
@@ -112,6 +101,9 @@ open class BaseSubtitleView @JvmOverloads constructor(
         }
         subtitleMap[false]?.let {
             mBottomSubtitles.addAll(it)
+        }
+        if (wasEmpty && mBottomSubtitles.isEmpty() && mTopSubtitles.isEmpty()) {
+            return
         }
         invalidate()
     }

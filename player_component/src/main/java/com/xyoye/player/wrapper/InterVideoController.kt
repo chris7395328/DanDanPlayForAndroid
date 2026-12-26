@@ -88,6 +88,11 @@ interface InterVideoController {
     fun setTrackUpdated(type: TrackType)
 
     /**
+     * 播放速度变化通知
+     */
+    fun onVideoSpeedChanged(speed: Float) {}
+
+    /**
      * 播放器销毁，预留方法
      */
     fun destroy()

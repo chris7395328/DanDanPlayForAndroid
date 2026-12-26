@@ -20,6 +20,7 @@ import com.xyoye.common_component.weight.ToastCenter
 import com.xyoye.data_component.bean.SendDanmuBean
 import com.xyoye.data_component.enums.PlayState
 import com.xyoye.data_component.enums.SettingViewType
+import com.xyoye.player.info.PlayerInitializer
 import com.xyoye.player.utils.formatDuration
 import com.xyoye.player.wrapper.ControlWrapper
 import com.xyoye.player_component.R
@@ -58,6 +59,10 @@ class PlayerBottomView(
         viewBinding.danmuControlIv.setOnClickListener {
             mControlWrapper.toggleDanmuVisible()
             viewBinding.danmuControlIv.isSelected = !viewBinding.danmuControlIv.isSelected
+        }
+
+        viewBinding.videoSpeedTv.setOnClickListener {
+            mControlWrapper.showSettingView(SettingViewType.VIDEO_SPEED)
         }
 
         viewBinding.sendDanmuTv.setOnClickListener {
@@ -101,7 +106,7 @@ class PlayerBottomView(
         }
 
         viewBinding.playSeekBar.setOnSeekBarChangeListener(this)
-
+        updateVideoSpeed()
     }
 
     override fun attach(controlWrapper: ControlWrapper) {
@@ -112,6 +117,7 @@ class PlayerBottomView(
 
     override fun onVisibilityChanged(isVisible: Boolean) {
         if (isVisible) {
+            updateVideoSpeed()
             ViewCompat.animate(viewBinding.playerBottomLl).translationY(0f).setDuration(300).start()
         } else {
             val height = viewBinding.playerBottomLl.height.toFloat()
@@ -130,6 +136,7 @@ class PlayerBottomView(
 
             PlayState.STATE_PREPARING -> {
                 updateSourceAction()
+                updateVideoSpeed()
                 viewBinding.playIv.isSelected = false
             }
 
@@ -142,13 +149,19 @@ class PlayerBottomView(
             }
 
             PlayState.STATE_PLAYING -> {
+                updateVideoSpeed()
                 viewBinding.playIv.isSelected = true
                 mControlWrapper.startProgress()
             }
 
-            PlayState.STATE_BUFFERING_PAUSED,
-            PlayState.STATE_BUFFERING_PLAYING -> {
+            PlayState.STATE_BUFFERING_PAUSED -> {
                 viewBinding.playIv.isSelected = mControlWrapper.isPlaying()
+            }
+
+            PlayState.STATE_BUFFERING_PLAYING -> {
+                updateVideoSpeed()
+                viewBinding.playIv.isSelected = true
+                mControlWrapper.startProgress()
             }
 
             PlayState.STATE_COMPLETED -> {
@@ -223,6 +236,17 @@ class PlayerBottomView(
 
     fun setSwitchVideoSourceBlock(block: (Int) -> Unit) {
         switchVideoSourceBlock = block
+    }
+
+    fun updateVideoSpeed(speed: Float = PlayerInitializer.Player.videoSpeed) {
+        val defaultLabel = R.string.text_speed_short.toResString()
+        viewBinding.videoSpeedTv.text = VideoSpeedLabelHelper.formatBottomBarLabel(speed, defaultLabel)
+        val colorRes = if (VideoSpeedLabelHelper.isDefaultSpeed(speed)) {
+            R.color.text_white_immutable
+        } else {
+            R.color.text_theme
+        }
+        viewBinding.videoSpeedTv.setTextColor(colorRes.toResColor())
     }
 
     private fun updateSourceAction() {

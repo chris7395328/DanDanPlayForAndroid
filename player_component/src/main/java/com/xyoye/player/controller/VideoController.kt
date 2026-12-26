@@ -105,7 +105,7 @@ class VideoController(
 
     override fun onPlayStateChanged(playState: PlayState) {
         super.onPlayStateChanged(playState)
-        if (playState == PlayState.STATE_PLAYING) {
+        if (playState == PlayState.STATE_PLAYING || playState == PlayState.STATE_BUFFERING_PLAYING) {
             considerSeekToLastPlay()
             considerSetVideoSpeed()
         } else if (playState == PlayState.STATE_COMPLETED) {
@@ -118,6 +118,10 @@ class VideoController(
             }
             mPlayCompletionBlock?.invoke()
         }
+    }
+
+    override fun onVideoSpeedChanged(speed: Float) {
+        playerBotView.updateVideoSpeed(speed)
     }
 
     override fun onBackPressed(): Boolean {
@@ -293,8 +297,10 @@ class VideoController(
     }
 
     private fun considerSetVideoSpeed() {
-        lastVideoSpeed?.let {
-            mControlWrapper.setSpeed(it)
+        val speed = lastVideoSpeed ?: return
+        if (speed.isFinite() && speed > 0f) {
+            PlayerInitializer.Player.videoSpeed = speed
+            mControlWrapper.setSpeed(speed)
         }
         lastVideoSpeed = null
     }

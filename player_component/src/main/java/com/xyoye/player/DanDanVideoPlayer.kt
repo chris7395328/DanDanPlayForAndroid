@@ -15,6 +15,7 @@ import com.xyoye.cache.CacheManager
 import com.xyoye.common_component.source.base.BaseVideoSource
 import com.xyoye.data_component.bean.VideoTrackBean
 import com.xyoye.data_component.enums.PlayState
+import com.xyoye.data_component.enums.PlayerType
 import com.xyoye.data_component.enums.TrackType
 import com.xyoye.data_component.enums.VideoScreenScale
 import com.xyoye.player.controller.VideoController
@@ -291,6 +292,12 @@ class DanDanVideoPlayer(
         mLastErrorMessage = null
         return if (videoSource.getVideoUrl().isNotEmpty()) {
             mVideoPlayer.setDataSource(videoSource.getVideoUrl(), videoSource.getHttpHeader())
+            if (PlayerInitializer.playerType == PlayerType.TYPE_EXO_PLAYER) {
+                val initialSubtitle = videoSource.getSubtitlePath()
+                if (!initialSubtitle.isNullOrEmpty() && mVideoPlayer.supportAddTrack(TrackType.SUBTITLE)) {
+                    mVideoPlayer.addTrack(VideoTrackBean.subtitle(initialSubtitle))
+                }
+            }
             mVideoPlayer.prepareAsync()
             setPlayState(PlayState.STATE_PREPARING)
             true

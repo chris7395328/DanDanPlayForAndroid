@@ -95,7 +95,7 @@ class DanmuView(
     private var mTrackSelected = false
     private var mIsDanmuVisible = true
     private var mDanmuLoaded = false
-    private var mPlaybackSpeed = 1f
+    private var mPlaybackSpeed = PlayerInitializer.Player.videoSpeed.takeIf { it.isFinite() && it > 0f } ?: 1f
     private var mCloudBlockObserved = false
     private var mLastSyncElapsedMs = 0L
     private var mWasBuffering = false
@@ -290,7 +290,7 @@ class DanmuView(
         mLoadGeneration.incrementAndGet()
         mLoadJob?.cancel()
         mLoadJob = null
-        mPlaybackSpeed = 1f
+        mPlaybackSpeed = PlayerInitializer.Player.videoSpeed.takeIf { it.isFinite() && it > 0f } ?: 1f
         mLastSyncElapsedMs = 0L
         mWasBuffering = false
         mRealDrawTimesNanos.clear()

@@ -83,7 +83,7 @@ class MpvVideoPlayer(private val mContext: Context) : AbstractVideoPlayer() {
     private var currentLooping = false
 
     @Volatile
-    private var currentSpeed = 1.0f
+    private var currentSpeed = PlayerInitializer.Player.videoSpeed.takeIf { it.isFinite() && it > 0f } ?: 1.0f
 
     @Volatile
     private var currentVolumePercent = 100.0

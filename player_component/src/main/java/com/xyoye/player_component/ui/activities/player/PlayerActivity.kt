@@ -634,6 +634,7 @@ private fun updatePlayer(source: BaseVideoSource) {
                     PlayerConfig.putNewVideoSpeed(speed)
                     PlayerInitializer.Player.videoSpeed = speed
                     videoController.getDanmuController().setSpeed(speed)
+                    videoController.onVideoSpeedChanged(speed)
                     RemoteControlResult.success()
                 }
             }

@@ -7,7 +7,10 @@ data class ExoBufferConfig(
     val bufferForPlaybackAfterRebufferMs: Int,
     val targetBufferBytes: Int,
     val assCacheSizeMb: Int,
-    val assGlyphSize: Int
+    val assGlyphSize: Int,
+    val assMaxRenderPixels: Int,
+    val maxSingleFontBytes: Int,
+    val maxTotalFontBytes: Long
 )
 
 /**
@@ -19,17 +22,26 @@ object ExoPlaybackConfig {
 
     private const val MIN_BUFFER_MS = 20_000
     private const val MAX_BUFFER_MS = 45_000
-    private const val BUFFER_FOR_PLAYBACK_MS = 2_000
-    private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 4_000
+    private const val BUFFER_FOR_PLAYBACK_MS = 1_500
+    private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 3_500
 
     private const val TARGET_BUFFER_BYTES_64BIT = 64 * 1024 * 1024
-    private const val TARGET_BUFFER_BYTES_32BIT = 28 * 1024 * 1024
+    private const val TARGET_BUFFER_BYTES_32BIT = 36 * 1024 * 1024
 
-    private const val ASS_CACHE_MB_64BIT = 96
-    private const val ASS_CACHE_MB_32BIT = 32
+    private const val ASS_CACHE_MB_64BIT = 64
+    private const val ASS_CACHE_MB_32BIT = 24
 
-    private const val ASS_GLYPH_SIZE_64BIT = 10_000
-    private const val ASS_GLYPH_SIZE_32BIT = 5_000
+    private const val ASS_GLYPH_SIZE_64BIT = 8_000
+    private const val ASS_GLYPH_SIZE_32BIT = 4_000
+
+    private const val ASS_MAX_PIXELS_64BIT = 1920 * 1080
+    private const val ASS_MAX_PIXELS_32BIT = 1280 * 720
+
+    private const val MAX_SINGLE_FONT_BYTES_64BIT = 48 * 1024 * 1024
+    private const val MAX_SINGLE_FONT_BYTES_32BIT = 24 * 1024 * 1024
+
+    private const val MAX_TOTAL_FONT_BYTES_64BIT = 128L * 1024 * 1024
+    private const val MAX_TOTAL_FONT_BYTES_32BIT = 48L * 1024 * 1024
 
     fun forArchitecture(is64Bit: Boolean): ExoBufferConfig {
         return ExoBufferConfig(
@@ -39,7 +51,10 @@ object ExoPlaybackConfig {
             bufferForPlaybackAfterRebufferMs = BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
             targetBufferBytes = if (is64Bit) TARGET_BUFFER_BYTES_64BIT else TARGET_BUFFER_BYTES_32BIT,
             assCacheSizeMb = if (is64Bit) ASS_CACHE_MB_64BIT else ASS_CACHE_MB_32BIT,
-            assGlyphSize = if (is64Bit) ASS_GLYPH_SIZE_64BIT else ASS_GLYPH_SIZE_32BIT
+            assGlyphSize = if (is64Bit) ASS_GLYPH_SIZE_64BIT else ASS_GLYPH_SIZE_32BIT,
+            assMaxRenderPixels = if (is64Bit) ASS_MAX_PIXELS_64BIT else ASS_MAX_PIXELS_32BIT,
+            maxSingleFontBytes = if (is64Bit) MAX_SINGLE_FONT_BYTES_64BIT else MAX_SINGLE_FONT_BYTES_32BIT,
+            maxTotalFontBytes = if (is64Bit) MAX_TOTAL_FONT_BYTES_64BIT else MAX_TOTAL_FONT_BYTES_32BIT
         )
     }
 }

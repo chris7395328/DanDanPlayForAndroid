@@ -47,7 +47,6 @@ import com.xyoye.subtitle.MixedSubtitle
 import com.xyoye.subtitle.SubtitleType
 import io.github.peerless2012.ass.media.AssHandler
 import io.github.peerless2012.ass.media.AssHandlerConfig
-import io.github.peerless2012.ass.media.kt.withAssMkvSupport
 import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory
 import io.github.peerless2012.ass.media.type.AssRenderType
 import kotlinx.coroutines.Dispatchers
@@ -75,18 +74,30 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
     private val assConfig = AssHandlerConfig(
         glyphSize = bufferConfig.assGlyphSize,
         cacheSize = bufferConfig.assCacheSizeMb,
-        maxRenderPixels = if (is64Bit) 2560 * 1440 else 1920 * 1080
+        maxRenderPixels = bufferConfig.assMaxRenderPixels
     )
-    private val assHandler = AssHandler(AssRenderType.OVERLAY_OPEN_GL, assConfig)
+    private val assHandler = AssHandler(AssRenderType.OVERLAY_CANVAS, assConfig)
     private val assSubtitleParserFactory = AssSubtitleParserFactory(assHandler)
+    private val assDialogueDispatcher = AssDialogueDispatcher(assHandler)
     private val assExtractorsFactory = DefaultExtractorsFactory()
-        .withAssMkvSupport(assSubtitleParserFactory, assHandler)
+        .withNonBlockingAssMkvSupport(
+            subtitleParserFactory = assSubtitleParserFactory,
+            assHandler = assHandler,
+            dialogueDispatcher = assDialogueDispatcher,
+            maxSingleFontBytes = bufferConfig.maxSingleFontBytes,
+            maxTotalFontBytes = bufferConfig.maxTotalFontBytes
+        )
 
     @Volatile
     private var mSubtitleOffsetUs = 0L
 
     private val mRenderersFactory: RenderersFactory by lazy {
-        AssOffsetRenderersFactory(mContext, assHandler) { mSubtitleOffsetUs }
+        AssOffsetRenderersFactory(
+            mContext,
+            assHandler,
+            subtitleOffsetUsProvider = { mSubtitleOffsetUs },
+            isAssActiveProvider = { isAssTrackActive }
+        )
     }
     private val mTrackSelector: DefaultTrackSelector by lazy { DefaultTrackSelector(mContext) }
     private val mLoadControl: LoadControl by lazy {
@@ -106,6 +117,7 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
 
     private var subtitleType = SubtitleType.UN_KNOW
     private var mIsPreparing = false
+    @Volatile
     private var isAssTrackActive = false
     private var mAssOverlayView: AssSubtitleOverlayView? = null
 
@@ -174,6 +186,7 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
         mDataSourceHeaders = headers
         mExternalSubtitles.clear()
         pendingSelectExternalId = null
+        assDialogueDispatcher.invalidatePending()
         mMediaSource = buildMediaSource(path, headers)
     }
 
@@ -223,6 +236,7 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
     }
 
     override fun reset() {
+        assDialogueDispatcher.invalidatePending()
         exoplayer.stop()
         exoplayer.clearMediaItems()
         exoplayer.setVideoSurface(null)
@@ -241,6 +255,7 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
         isAssTrackActive = false
         mIsPreparing = false
         playbackStateMapper.reset()
+        assDialogueDispatcher.shutdown()
 
         val playerRef = if (this::exoplayer.isInitialized) exoplayer else null
         playerRef?.removeListener(this@ExoVideoPlayer)
@@ -270,6 +285,10 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
     override fun setOptions() {
         exoplayer.playWhenReady = true
         mSubtitleOffsetUs = PlayerInitializer.Subtitle.offsetPosition * 1000L
+        val savedSpeed = PlayerInitializer.Player.videoSpeed
+        if (savedSpeed.isFinite() && savedSpeed > 0f) {
+            setSpeed(savedSpeed)
+        }
     }
 
     override fun setSubtitleOffset(offsetMs: Long) {
@@ -334,9 +353,13 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
         if (this::exoplayer.isInitialized && exoplayer.playbackState != Player.STATE_IDLE) {
             val savedPosition = exoplayer.currentPosition.coerceAtLeast(0L)
             val wasPlayWhenReady = exoplayer.playWhenReady
+            assDialogueDispatcher.invalidatePending()
             mMediaSource.addEventListener(Handler(Looper.getMainLooper()), mMediaSourceEventListener)
             exoplayer.setMediaSource(mMediaSource, if (savedPosition > 0L) savedPosition else C.TIME_UNSET)
             exoplayer.prepare()
+            if (this::mSpeedPlaybackParameters.isInitialized) {
+                exoplayer.playbackParameters = mSpeedPlaybackParameters
+            }
             exoplayer.playWhenReady = wasPlayWhenReady
         }
         return true

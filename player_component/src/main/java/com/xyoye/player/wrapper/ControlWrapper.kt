@@ -85,6 +85,11 @@ class ControlWrapper(
     override fun setSpeed(speed: Float) {
         mVideoPlayer.setSpeed(speed)
         mDanmuController.setSpeed(speed)
+        mController.onVideoSpeedChanged(speed)
+    }
+
+    override fun onVideoSpeedChanged(speed: Float) {
+        mController.onVideoSpeedChanged(speed)
     }
 
     override fun getSpeed() = mVideoPlayer.getSpeed()

@@ -2,6 +2,7 @@ package com.xyoye.player.kernel.impl.exo
 
 import android.content.Context
 import android.os.Handler
+import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.NoSampleRenderer
 import androidx.media3.exoplayer.Renderer
@@ -14,13 +15,50 @@ import com.google.android.exoplayer2.ext.FfmpegRenderersFactory
 import io.github.peerless2012.ass.media.AssHandler
 
 /**
- * Combines [FfmpegRenderersFactory] with an ASS clock renderer that applies subtitle time offsets.
+ * Throttles libass videoTime updates to ~30Hz while reacting immediately to seeks,
+ * discontinuities, and subtitle offset changes.
+ */
+internal class AssRenderThrottle {
+    companion object {
+        const val MIN_RENDER_INTERVAL_US = 33_000L
+        const val DISCONTINUITY_JUMP_US = 150_000L
+    }
+
+    private var lastDispatchedMediaTimeUs = C.TIME_UNSET
+    private var lastOffsetUs = Long.MIN_VALUE
+
+    fun shouldDispatch(isAssActive: Boolean, mediaTimeUs: Long, offsetUs: Long): Boolean {
+        if (!isAssActive) {
+            reset()
+            return false
+        }
+        val shouldSend = lastDispatchedMediaTimeUs == C.TIME_UNSET ||
+            offsetUs != lastOffsetUs ||
+            mediaTimeUs < lastDispatchedMediaTimeUs ||
+            mediaTimeUs - lastDispatchedMediaTimeUs >= DISCONTINUITY_JUMP_US ||
+            mediaTimeUs - lastDispatchedMediaTimeUs >= MIN_RENDER_INTERVAL_US
+        if (shouldSend) {
+            lastDispatchedMediaTimeUs = mediaTimeUs
+            lastOffsetUs = offsetUs
+        }
+        return shouldSend
+    }
+
+    fun reset() {
+        lastDispatchedMediaTimeUs = C.TIME_UNSET
+        lastOffsetUs = Long.MIN_VALUE
+    }
+}
+
+/**
+ * Combines [FfmpegRenderersFactory] with a throttled ASS clock renderer that applies subtitle time offsets.
  */
 @UnstableApi
 class AssOffsetRenderersFactory(
     context: Context,
     private val assHandler: AssHandler,
-    private val subtitleOffsetUsProvider: () -> Long
+    private val subtitleOffsetUsProvider: () -> Long,
+    private val isAssActiveProvider: () -> Boolean = { true }
 ) : RenderersFactory {
 
     private val delegate = FfmpegRenderersFactory(context)
@@ -39,7 +77,11 @@ class AssOffsetRenderersFactory(
             textRendererOutput,
             metadataRendererOutput
         )
-        return (base.toMutableList() + AssOffsetRenderer(assHandler, subtitleOffsetUsProvider)).toTypedArray()
+        return (base.toMutableList() + AssOffsetRenderer(
+            assHandler,
+            subtitleOffsetUsProvider,
+            isAssActiveProvider
+        )).toTypedArray()
     }
 
     override fun createSecondaryRenderer(
@@ -64,16 +106,32 @@ class AssOffsetRenderersFactory(
 @UnstableApi
 private class AssOffsetRenderer(
     private val assHandler: AssHandler,
-    private val subtitleOffsetUsProvider: () -> Long
+    private val subtitleOffsetUsProvider: () -> Long,
+    private val isAssActiveProvider: () -> Boolean
 ) : NoSampleRenderer() {
+
+    private val throttle = AssRenderThrottle()
 
     override fun getName(): String = "AssOffsetRenderer"
 
     override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
+        val offsetUs = subtitleOffsetUsProvider()
         // Media3 NoSampleRenderer positions are offset by 1_000_000_000_000L (matching libass-android AssRenderer).
-        val mediaTimeUs = (positionUs - INITIAL_RENDERER_POSITION_OFFSET_US + subtitleOffsetUsProvider())
+        val mediaTimeUs = (positionUs - INITIAL_RENDERER_POSITION_OFFSET_US + offsetUs)
             .coerceAtLeast(0L)
-        assHandler.videoTime = mediaTimeUs
+        if (throttle.shouldDispatch(isAssActiveProvider(), mediaTimeUs, offsetUs)) {
+            assHandler.videoTime = mediaTimeUs
+        }
+    }
+
+    override fun onPositionReset(positionUs: Long, joining: Boolean) {
+        super.onPositionReset(positionUs, joining)
+        throttle.reset()
+    }
+
+    override fun onDisabled() {
+        throttle.reset()
+        super.onDisabled()
     }
 
     companion object {
