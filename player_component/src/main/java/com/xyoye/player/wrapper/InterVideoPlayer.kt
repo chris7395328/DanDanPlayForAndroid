@@ -116,4 +116,9 @@ interface InterVideoPlayer : InterVideoTrack {
      * 更新字幕样式
      */
     fun updateSubtitleStyle() = Unit
+
+    /**
+     * 获取调试面板显示的解码/缓冲/字幕状态信息
+     */
+    fun getPlaybackDebugInfo(): String? = null
 }

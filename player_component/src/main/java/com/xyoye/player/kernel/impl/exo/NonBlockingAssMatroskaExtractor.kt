@@ -153,6 +153,35 @@ internal object AssFontAttachmentMatcher {
             normalized in NON_FONT_EXACT_MIMES
     }
 
+    fun hasFontMagicHeader(data: ByteArray, length: Int = data.size): Boolean {
+        val safeLen = length.coerceAtMost(data.size)
+        if (safeLen >= 4) {
+            val b0 = data[0].toInt() and 0xFF
+            val b1 = data[1].toInt() and 0xFF
+            val b2 = data[2].toInt() and 0xFF
+            val b3 = data[3].toInt() and 0xFF
+            // TrueType sfnt (00 01 00 00)
+            if (b0 == 0x00 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00) return true
+            // Apple TrueType ("true")
+            if (b0 == 't'.code && b1 == 'r'.code && b2 == 'u'.code && b3 == 'e'.code) return true
+            // OpenType CFF ("OTTO")
+            if (b0 == 'O'.code && b1 == 'T'.code && b2 == 'T'.code && b3 == 'O'.code) return true
+            // TrueType Collection ("ttcf")
+            if (b0 == 't'.code && b1 == 't'.code && b2 == 'c'.code && b3 == 'f'.code) return true
+            // WOFF ("wOFF") and WOFF2 ("wOF2")
+            if (b0 == 'w'.code && b1 == 'O'.code && b2 == 'F'.code && (b3 == 'F'.code || b3 == '2'.code)) {
+                return true
+            }
+        }
+        // PostScript Type 1 PFB (80 01)
+        if (safeLen >= 2) {
+            val b0 = data[0].toInt() and 0xFF
+            val b1 = data[1].toInt() and 0xFF
+            if (b0 == 0x80 && b1 == 0x01) return true
+        }
+        return false
+    }
+
     fun isFontAttachment(fileName: String?, mimeType: String?): Boolean {
         if (isDefinitelyNonFontMime(mimeType)) {
             return false
@@ -264,13 +293,165 @@ internal class AssDialogueDispatcher(
     }
 }
 
+/**
+ * Tracks SeekHead/Attachments discovery and plans one-shot forward EOF metadata seeks
+ * (either directly to Attachments or via a secondary SeekHead at EOF).
+ */
+internal class EofAttachmentsSeekPlanner {
+    companion object {
+        const val POSITION_UNSET = -1L
+        const val ID_SEEK_HEAD = 0x114D9B74
+        const val ID_ATTACHMENTS = 0x1941A469
+    }
+
+    var attachmentsPosition: Long = POSITION_UNSET
+        private set
+    var secondarySeekHeadPosition: Long = POSITION_UNSET
+        private set
+    var seenAttachments: Boolean = false
+        private set
+    var attemptedMetadataSeek: Boolean = false
+        private set
+    var seekingToSecondarySeekHead: Boolean = false
+        private set
+    var seekingToAttachments: Boolean = false
+        private set
+    var returnPosition: Long = POSITION_UNSET
+        private set
+    var pendingSeekPosition: Long = POSITION_UNSET
+        private set
+
+    fun onSeekEntry(entryId: Int, entryPos: Long, currentSeekHeadContentPos: Long) {
+        if (entryId == ID_ATTACHMENTS && entryPos >= 0L) {
+            attachmentsPosition = entryPos
+        } else if (entryId == ID_SEEK_HEAD &&
+            entryPos > 0L &&
+            entryPos > currentSeekHeadContentPos &&
+            secondarySeekHeadPosition == POSITION_UNSET
+        ) {
+            secondarySeekHeadPosition = entryPos
+        }
+    }
+
+    fun onAttachmentsStart() {
+        seenAttachments = true
+    }
+
+    fun hasEofTargetAfter(position: Long): Boolean {
+        return (attachmentsPosition != POSITION_UNSET && attachmentsPosition > position) ||
+            (secondarySeekHeadPosition != POSITION_UNSET && secondarySeekHeadPosition > position)
+    }
+
+    fun onSecondarySeekHeadEnd(inputLength: Long): Boolean {
+        if (!seekingToSecondarySeekHead) {
+            return false
+        }
+        seekingToSecondarySeekHead = false
+        if (!seenAttachments && isValidForwardTarget(attachmentsPosition, returnPosition, inputLength)) {
+            seekingToAttachments = true
+            pendingSeekPosition = attachmentsPosition
+        } else {
+            pendingSeekPosition = returnPosition
+            returnPosition = POSITION_UNSET
+        }
+        return true
+    }
+
+    fun onAttachmentsEnd(): Boolean {
+        if (!seekingToAttachments) {
+            return false
+        }
+        seekingToAttachments = false
+        pendingSeekPosition = returnPosition
+        returnPosition = POSITION_UNSET
+        return true
+    }
+
+    fun onResetSeek() {
+        seekingToSecondarySeekHead = false
+        seekingToAttachments = false
+        returnPosition = POSITION_UNSET
+        pendingSeekPosition = POSITION_UNSET
+    }
+
+    fun maybeIntercept(
+        inputLength: Long,
+        currentPosition: Long,
+        result: Int,
+        seekPosition: PositionHolder,
+        sentSeekMap: Boolean,
+        clusterStartedWithoutCues: Boolean,
+        canIntercept: Boolean,
+        onEofDuringAttachments: (() -> Unit)? = null
+    ): Int {
+        if (pendingSeekPosition != POSITION_UNSET) {
+            val target = pendingSeekPosition
+            pendingSeekPosition = POSITION_UNSET
+            if (target >= 0L) {
+                seekPosition.position = target
+                return Extractor.RESULT_SEEK
+            }
+        }
+        if ((seekingToAttachments || seekingToSecondarySeekHead) && result == Extractor.RESULT_END_OF_INPUT) {
+            if (seekingToAttachments) {
+                onEofDuringAttachments?.invoke()
+            }
+            seekingToAttachments = false
+            seekingToSecondarySeekHead = false
+            if (returnPosition >= 0L) {
+                seekPosition.position = returnPosition
+                returnPosition = POSITION_UNSET
+                return Extractor.RESULT_SEEK
+            }
+            return result
+        }
+        if (!seenAttachments && !attemptedMetadataSeek && canIntercept) {
+            val shouldTrigger: Boolean
+            val returnTarget: Long
+            if (result == Extractor.RESULT_SEEK && sentSeekMap) {
+                // Compare against the Cluster 1 return offset, NOT currentPosition (which is at end of Cues).
+                shouldTrigger = true
+                returnTarget = seekPosition.position
+            } else if (result == Extractor.RESULT_CONTINUE && clusterStartedWithoutCues) {
+                shouldTrigger = true
+                returnTarget = currentPosition
+            } else {
+                shouldTrigger = false
+                returnTarget = POSITION_UNSET
+            }
+            if (shouldTrigger && returnTarget >= 0L) {
+                attemptedMetadataSeek = true
+                if (isValidForwardTarget(attachmentsPosition, returnTarget, inputLength)) {
+                    returnPosition = returnTarget
+                    seekingToAttachments = true
+                    seekPosition.position = attachmentsPosition
+                    return Extractor.RESULT_SEEK
+                } else if (isValidForwardTarget(secondarySeekHeadPosition, returnTarget, inputLength)) {
+                    returnPosition = returnTarget
+                    seekingToSecondarySeekHead = true
+                    seekPosition.position = secondarySeekHeadPosition
+                    return Extractor.RESULT_SEEK
+                }
+            }
+        }
+        return result
+    }
+
+    private fun isValidForwardTarget(targetPos: Long, returnTarget: Long, inputLength: Long): Boolean {
+        return targetPos != POSITION_UNSET &&
+            targetPos > returnTarget &&
+            (inputLength == C.LENGTH_UNSET.toLong() || targetPos < inputLength)
+    }
+}
+
 @UnstableApi
 internal fun ExtractorsFactory.withNonBlockingAssMkvSupport(
     subtitleParserFactory: SubtitleParser.Factory,
     assHandler: AssHandler,
     dialogueDispatcher: AssDialogueDispatcher,
     maxSingleFontBytes: Int,
-    maxTotalFontBytes: Long
+    maxTotalFontBytes: Long,
+    onFontLoaded: ((String) -> Unit)? = null
 ): ExtractorsFactory {
     return ExtractorsFactory {
         val extractors = this@withNonBlockingAssMkvSupport.createExtractors()
@@ -280,7 +461,8 @@ internal fun ExtractorsFactory.withNonBlockingAssMkvSupport(
                     subtitleParserFactory = subtitleParserFactory,
                     assHandler = assHandler,
                     dialogueDispatcher = dialogueDispatcher,
-                    fontBudget = AssFontBudget(maxSingleFontBytes, maxTotalFontBytes)
+                    fontBudget = AssFontBudget(maxSingleFontBytes, maxTotalFontBytes),
+                    onFontLoaded = onFontLoaded
                 )
                 extractors[i] = AttachmentsSeekingExtractor(delegate)
             }
@@ -300,9 +482,11 @@ private class AttachmentsSeekingExtractor(
     }
 
     override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int {
+        val inputLength = input.length
+        delegate.updateLastInputLength(inputLength)
         val result = delegate.read(input, seekPosition)
         return delegate.maybeInterceptSeek(
-            inputLength = input.length,
+            inputLength = inputLength,
             currentPosition = input.position,
             result = result,
             seekPosition = seekPosition
@@ -322,8 +506,9 @@ private class AttachmentsSeekingExtractor(
 
 /**
  * Drop-in replacement for ass-media's AssMatroskaExtractor that offloads dialogue ingestion to
- * [AssDialogueDispatcher], enforces an [AssFontBudget] with expanded font matching and arbitrary
- * EBML child ordering, and performs a one-shot seek to load EOF `Attachments` listed in SeekHead.
+ * [AssDialogueDispatcher], enforces an [AssFontBudget] with expanded font matching, binary magic
+ * sniffing, and arbitrary EBML child ordering, and performs one-shot seeks to load EOF
+ * `Attachments` (directly or via a secondary `SeekHead`).
  */
 @UnstableApi
 internal class NonBlockingAssMatroskaExtractor(
@@ -331,26 +516,28 @@ internal class NonBlockingAssMatroskaExtractor(
     private val assHandler: AssHandler,
     private val dialogueDispatcher: AssDialogueDispatcher,
     private val fontBudget: AssFontBudget,
-    flags: Int = 0
+    flags: Int = 0,
+    private val onFontLoaded: ((String) -> Unit)? = null
 ) : MatroskaExtractor(subtitleParserFactory, flags) {
 
     private var currentAttachmentName: String? = null
     private var currentAttachmentMime: String? = null
     private var pendingAttachmentData: ByteArray? = null
 
-    private var attachmentsContentPosition = POSITION_UNSET
-    private var seenAttachments = false
-    private var attemptedAttachmentsSeek = false
-    private var seekingToAttachments = false
+    private val seekPlanner = EofAttachmentsSeekPlanner()
+    private var currentSeekHeadContentPos = 0L
+    private var lastInputLength = C.LENGTH_UNSET.toLong()
     private var clusterStartedWithoutCues = false
-    private var returnPositionAfterAttachments = POSITION_UNSET
-    private var pendingSeekPosition = POSITION_UNSET
 
     private val subtitleSample: ParsableByteArray? = subtitleSampleField?.let {
         runCatching { it.get(this) as? ParsableByteArray }.getOrNull()
     }
 
     fun getSubtitleSample(): ParsableByteArray? = subtitleSample
+
+    fun updateLastInputLength(inputLength: Long) {
+        lastInputLength = inputLength
+    }
 
     override fun getElementType(id: Int): Int {
         return when (id) {
@@ -389,8 +576,13 @@ internal class NonBlockingAssMatroskaExtractor(
                 super.startMasterElement(id, contentPosition, contentSize)
             }
 
+            ID_SEEK_HEAD -> {
+                currentSeekHeadContentPos = contentPosition
+                super.startMasterElement(id, contentPosition, contentSize)
+            }
+
             ID_ATTACHMENTS -> {
-                seenAttachments = true
+                seekPlanner.onAttachmentsStart()
                 super.startMasterElement(id, contentPosition, contentSize)
             }
 
@@ -398,10 +590,9 @@ internal class NonBlockingAssMatroskaExtractor(
 
             ID_CLUSTER -> {
                 super.startMasterElement(id, contentPosition, contentSize)
-                if (!seenAttachments &&
-                    !attemptedAttachmentsSeek &&
-                    attachmentsContentPosition != POSITION_UNSET &&
-                    attachmentsContentPosition > contentPosition &&
+                if (!seekPlanner.seenAttachments &&
+                    !seekPlanner.attemptedMetadataSeek &&
+                    seekPlanner.hasEofTargetAfter(contentPosition) &&
                     canInterceptEofAttachments()
                 ) {
                     val sentSeekMap = runCatching { sentSeekMapField?.getBoolean(this) ?: false }.getOrDefault(false)
@@ -419,16 +610,22 @@ internal class NonBlockingAssMatroskaExtractor(
     override fun endMasterElement(id: Int) {
         when (id) {
             ID_SEEK -> {
-                if (!seenAttachments &&
+                if (!seekPlanner.seenAttachments &&
                     seekEntryIdField != null &&
                     seekEntryPositionField != null
                 ) {
                     val entryId = runCatching { seekEntryIdField.getInt(this) }.getOrDefault(-1)
                     // MatroskaExtractor.integerElement already adds segmentContentPosition to seekEntryPosition.
-                    val entryPos = runCatching { seekEntryPositionField.getLong(this) }.getOrDefault(POSITION_UNSET)
-                    if (entryId == ID_ATTACHMENTS && entryPos >= 0L) {
-                        attachmentsContentPosition = entryPos
-                    }
+                    val entryPos = runCatching { seekEntryPositionField.getLong(this) }
+                        .getOrDefault(EofAttachmentsSeekPlanner.POSITION_UNSET)
+                    seekPlanner.onSeekEntry(entryId, entryPos, currentSeekHeadContentPos)
+                }
+                super.endMasterElement(id)
+            }
+
+            ID_SEEK_HEAD -> {
+                if (seekPlanner.onSecondarySeekHeadEnd(lastInputLength)) {
+                    runCatching { haveOutputSampleField?.setBoolean(this, true) }
                 }
                 super.endMasterElement(id)
             }
@@ -440,25 +637,13 @@ internal class NonBlockingAssMatroskaExtractor(
             }
 
             ID_ATTACHMENTS -> {
-                if (seekingToAttachments) {
-                    seekingToAttachments = false
-                    pendingSeekPosition = returnPositionAfterAttachments
-                    returnPositionAfterAttachments = POSITION_UNSET
+                if (seekPlanner.onAttachmentsEnd()) {
                     runCatching { haveOutputSampleField?.setBoolean(this, true) }
                 }
                 super.endMasterElement(id)
             }
 
-            ID_ATTACHED_FILE -> {
-                val pending = pendingAttachmentData
-                if (pending != null &&
-                    AssFontAttachmentMatcher.isFontAttachment(currentAttachmentName, currentAttachmentMime) &&
-                    fontBudget.tryConsume(pending.size)
-                ) {
-                    assHandler.addFont(currentAttachmentName ?: "embedded_font.ttf", pending)
-                }
-                clearAttachment()
-            }
+            ID_ATTACHED_FILE -> flushPendingAttachment()
 
             else -> super.endMasterElement(id)
         }
@@ -474,17 +659,45 @@ internal class NonBlockingAssMatroskaExtractor(
 
     override fun binaryElement(id: Int, contentSize: Int, input: ExtractorInput) {
         if (id == ID_FILE_DATA) {
+            if (contentSize <= 0) {
+                input.skipFully(0)
+                return
+            }
             val name = currentAttachmentName
             val mime = currentAttachmentMime
+            if (AssFontAttachmentMatcher.isDefinitelyNonFontMime(mime)) {
+                input.skipFully(contentSize)
+                return
+            }
             if (name != null && mime != null) {
-                if (AssFontAttachmentMatcher.isFontAttachment(name, mime) && fontBudget.tryConsume(contentSize)) {
-                    val bytes = ByteArray(contentSize)
-                    input.readFully(bytes, 0, contentSize)
-                    assHandler.addFont(name, bytes)
+                if (AssFontAttachmentMatcher.isFontAttachment(name, mime)) {
+                    if (fontBudget.tryConsume(contentSize)) {
+                        val bytes = ByteArray(contentSize)
+                        input.readFully(bytes, 0, contentSize)
+                        addLoadedFont(name, bytes)
+                    } else {
+                        input.skipFully(contentSize)
+                    }
+                } else if (fontBudget.canFitSingle(contentSize)) {
+                    val prefixLen = minOf(contentSize, 4)
+                    val prefix = ByteArray(prefixLen)
+                    input.readFully(prefix, 0, prefixLen)
+                    if (AssFontAttachmentMatcher.hasFontMagicHeader(prefix, prefixLen) &&
+                        fontBudget.tryConsume(contentSize)
+                    ) {
+                        val bytes = ByteArray(contentSize)
+                        System.arraycopy(prefix, 0, bytes, 0, prefixLen)
+                        if (contentSize > prefixLen) {
+                            input.readFully(bytes, prefixLen, contentSize - prefixLen)
+                        }
+                        addLoadedFont(name, bytes)
+                    } else if (contentSize > prefixLen) {
+                        input.skipFully(contentSize - prefixLen)
+                    }
                 } else {
                     input.skipFully(contentSize)
                 }
-            } else if (!AssFontAttachmentMatcher.isDefinitelyNonFontMime(mime) && fontBudget.canFitSingle(contentSize)) {
+            } else if (fontBudget.canFitSingle(contentSize)) {
                 val bytes = ByteArray(contentSize)
                 input.readFully(bytes, 0, contentSize)
                 pendingAttachmentData = bytes
@@ -497,9 +710,7 @@ internal class NonBlockingAssMatroskaExtractor(
     }
 
     override fun seek(position: Long, timeUs: Long) {
-        seekingToAttachments = false
-        returnPositionAfterAttachments = POSITION_UNSET
-        pendingSeekPosition = POSITION_UNSET
+        seekPlanner.onResetSeek()
         clusterStartedWithoutCues = false
         super.seek(position, timeUs)
     }
@@ -510,44 +721,39 @@ internal class NonBlockingAssMatroskaExtractor(
         result: Int,
         seekPosition: PositionHolder
     ): Int {
-        if (pendingSeekPosition != POSITION_UNSET) {
-            val target = pendingSeekPosition
-            pendingSeekPosition = POSITION_UNSET
-            if (target >= 0L) {
-                seekPosition.position = target
-                return Extractor.RESULT_SEEK
-            }
+        val sentSeekMap = runCatching { sentSeekMapField?.getBoolean(this) ?: false }.getOrDefault(false)
+        val triggeredWithoutCues = result == Extractor.RESULT_CONTINUE && clusterStartedWithoutCues
+        if (triggeredWithoutCues) {
+            clusterStartedWithoutCues = false
         }
-        if (!seenAttachments &&
-            !attemptedAttachmentsSeek &&
-            attachmentsContentPosition != POSITION_UNSET &&
-            canInterceptEofAttachments()
+        return seekPlanner.maybeIntercept(
+            inputLength = inputLength,
+            currentPosition = currentPosition,
+            result = result,
+            seekPosition = seekPosition,
+            sentSeekMap = sentSeekMap,
+            clusterStartedWithoutCues = triggeredWithoutCues,
+            canIntercept = canInterceptEofAttachments(),
+            onEofDuringAttachments = { flushPendingAttachment() }
+        )
+    }
+
+    private fun flushPendingAttachment() {
+        val pending = pendingAttachmentData
+        if (pending != null &&
+            !AssFontAttachmentMatcher.isDefinitelyNonFontMime(currentAttachmentMime) &&
+            (AssFontAttachmentMatcher.isFontAttachment(currentAttachmentName, currentAttachmentMime) ||
+                AssFontAttachmentMatcher.hasFontMagicHeader(pending)) &&
+            fontBudget.tryConsume(pending.size)
         ) {
-            val validTarget = attachmentsContentPosition > currentPosition &&
-                (inputLength == C.LENGTH_UNSET.toLong() || attachmentsContentPosition < inputLength)
-            if (result == Extractor.RESULT_SEEK) {
-                val sentSeekMap = runCatching { sentSeekMapField?.getBoolean(this) ?: false }.getOrDefault(false)
-                if (sentSeekMap) {
-                    attemptedAttachmentsSeek = true
-                    if (validTarget && seekPosition.position < attachmentsContentPosition) {
-                        returnPositionAfterAttachments = seekPosition.position
-                        seekingToAttachments = true
-                        seekPosition.position = attachmentsContentPosition
-                        return Extractor.RESULT_SEEK
-                    }
-                }
-            } else if (result == Extractor.RESULT_CONTINUE && clusterStartedWithoutCues) {
-                clusterStartedWithoutCues = false
-                attemptedAttachmentsSeek = true
-                if (validTarget) {
-                    returnPositionAfterAttachments = currentPosition
-                    seekingToAttachments = true
-                    seekPosition.position = attachmentsContentPosition
-                    return Extractor.RESULT_SEEK
-                }
-            }
+            addLoadedFont(currentAttachmentName ?: "embedded_font.ttf", pending)
         }
-        return result
+        clearAttachment()
+    }
+
+    private fun addLoadedFont(name: String, bytes: ByteArray) {
+        assHandler.addFont(name, bytes)
+        onFontLoaded?.invoke(name)
     }
 
     private fun canInterceptEofAttachments(): Boolean {
@@ -564,13 +770,12 @@ internal class NonBlockingAssMatroskaExtractor(
     }
 
     companion object {
-        private const val POSITION_UNSET = -1L
-
         private const val ID_EBML = 0x1A45DFA3
+        private const val ID_SEEK_HEAD = EofAttachmentsSeekPlanner.ID_SEEK_HEAD
         private const val ID_SEEK = 0x4DBB
         private const val ID_CLUSTER = 0x1F43B675
         private const val ID_VIDEO = 0xE0
-        private const val ID_ATTACHMENTS = 0x1941A469
+        private const val ID_ATTACHMENTS = EofAttachmentsSeekPlanner.ID_ATTACHMENTS
         private const val ID_ATTACHED_FILE = 0x61A7
         private const val ID_FILE_NAME = 0x466E
         private const val ID_FILE_MIME_TYPE = 0x4660
@@ -682,7 +887,7 @@ private class NonBlockingAssTrackOutput(
     ) {
         val id = trackId
         val sample = extractor.getSubtitleSample()
-        if (isAss && id != null && timeUs != C.TIME_UNSET && sample != null) {
+        if (isAss && id != null && timeUs != C.TIME_UNSET && size > 0 && sample != null) {
             val parsed = AssDialoguePacketParser.parse(sample.data, sample.limit())
             if (parsed != null) {
                 dialogueDispatcher.enqueue(

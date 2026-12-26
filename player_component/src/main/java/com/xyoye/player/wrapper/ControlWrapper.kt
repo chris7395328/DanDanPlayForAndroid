@@ -96,6 +96,8 @@ class ControlWrapper(
 
     override fun getTcpSpeed() = mVideoPlayer.getTcpSpeed()
 
+    override fun getPlaybackDebugInfo() = mVideoPlayer.getPlaybackDebugInfo()
+
     override fun getRenderView() = mVideoPlayer.getRenderView()
 
     override fun getVideoSize() = mVideoPlayer.getVideoSize()

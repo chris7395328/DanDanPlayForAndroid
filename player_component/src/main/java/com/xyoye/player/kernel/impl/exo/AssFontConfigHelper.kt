@@ -2,6 +2,7 @@ package com.xyoye.player.kernel.impl.exo
 
 import android.content.Context
 import android.system.Os
+import com.xyoye.common_component.utils.PathHelper
 import java.io.File
 
 /**
@@ -21,14 +22,14 @@ internal object AssFontConfigHelper {
         "/vendor/fonts"
     )
 
-    private val SANS_FALLBACKS = listOf(
+    private val JP_SANS_FALLBACKS = listOf(
         "Noto Sans CJK JP",
         "Noto Sans CJK SC",
         "Droid Sans Fallback",
         "Roboto"
     )
 
-    private val SERIF_FALLBACKS = listOf(
+    private val JP_SERIF_FALLBACKS = listOf(
         "Noto Serif CJK JP",
         "Noto Serif CJK SC",
         "Noto Sans CJK JP",
@@ -36,48 +37,80 @@ internal object AssFontConfigHelper {
         "Droid Sans Fallback"
     )
 
-    private val FAMILY_ALIASES: List<Pair<String, List<String>>> = listOf(
-        "sans-serif" to SANS_FALLBACKS,
-        "serif" to SERIF_FALLBACKS,
-        "monospace" to listOf("Droid Sans Mono", "Noto Sans CJK JP", "Noto Sans CJK SC", "Droid Sans Fallback"),
-        "MS Gothic" to SANS_FALLBACKS,
-        "MS PGothic" to SANS_FALLBACKS,
-        "MS UI Gothic" to SANS_FALLBACKS,
-        "MS Mincho" to SERIF_FALLBACKS,
-        "MS PMincho" to SERIF_FALLBACKS,
-        "Meiryo" to SANS_FALLBACKS,
-        "Yu Gothic" to SANS_FALLBACKS,
-        "Hiragino Kaku Gothic ProN" to SANS_FALLBACKS,
-        "SimHei" to SANS_FALLBACKS,
-        "Microsoft YaHei" to SANS_FALLBACKS,
-        "SimSun" to SERIF_FALLBACKS,
-        "NSimSun" to SERIF_FALLBACKS,
-        "FangSong" to SERIF_FALLBACKS,
-        "KaiTi" to SERIF_FALLBACKS,
-        "PingFang SC" to SANS_FALLBACKS,
-        "Arial" to SANS_FALLBACKS
+    private val SC_SANS_FALLBACKS = listOf(
+        "Noto Sans CJK SC",
+        "Noto Sans SC",
+        "Noto Sans CJK JP",
+        "Droid Sans Fallback",
+        "Roboto"
     )
 
-    @Volatile
-    private var initialized = false
+    private val SC_SERIF_FALLBACKS = listOf(
+        "Noto Serif CJK SC",
+        "Noto Serif CJK JP",
+        "Noto Sans CJK SC",
+        "Noto Sans CJK JP",
+        "Droid Sans Fallback"
+    )
+
+    private val FAMILY_ALIASES: List<Pair<String, List<String>>> = listOf(
+        "sans-serif" to JP_SANS_FALLBACKS,
+        "serif" to JP_SERIF_FALLBACKS,
+        "monospace" to listOf("Droid Sans Mono", "Noto Sans CJK JP", "Noto Sans CJK SC", "Droid Sans Fallback"),
+        "MS Gothic" to JP_SANS_FALLBACKS,
+        "MS PGothic" to JP_SANS_FALLBACKS,
+        "MS UI Gothic" to JP_SANS_FALLBACKS,
+        "MS Mincho" to JP_SERIF_FALLBACKS,
+        "MS PMincho" to JP_SERIF_FALLBACKS,
+        "Meiryo" to JP_SANS_FALLBACKS,
+        "Yu Gothic" to JP_SANS_FALLBACKS,
+        "Hiragino Kaku Gothic ProN" to JP_SANS_FALLBACKS,
+        "SimHei" to SC_SANS_FALLBACKS,
+        "Microsoft YaHei" to SC_SANS_FALLBACKS,
+        "PingFang SC" to SC_SANS_FALLBACKS,
+        "Source Han Sans" to SC_SANS_FALLBACKS,
+        "Source Han Sans SC" to SC_SANS_FALLBACKS,
+        "Noto Sans CJK SC" to SC_SANS_FALLBACKS,
+        "SimSun" to SC_SERIF_FALLBACKS,
+        "NSimSun" to SC_SERIF_FALLBACKS,
+        "FangSong" to SC_SERIF_FALLBACKS,
+        "KaiTi" to SC_SERIF_FALLBACKS,
+        "Arial" to JP_SANS_FALLBACKS
+    )
 
     @Synchronized
     fun ensureInitialized(context: Context) {
-        if (initialized) {
-            return
-        }
         runCatching {
             val rootDir = File(context.cacheDir, ROOT_DIR_NAME).apply { mkdirs() }
             val cacheDir = File(rootDir, CACHE_DIR_NAME).apply { mkdirs() }
             val confFile = File(rootDir, CONFIG_FILE_NAME)
-            val xml = buildFontsConfigXml(cacheDir.absolutePath)
+            val fontDirs = resolveFontDirs(context)
+            val xml = buildFontsConfigXml(cacheDir.absolutePath, fontDirs)
             if (!confFile.exists() || confFile.readText(Charsets.UTF_8) != xml) {
                 confFile.writeText(xml, Charsets.UTF_8)
             }
             Os.setenv("FONTCONFIG_FILE", confFile.absolutePath, true)
+            Os.setenv("FONTCONFIG_PATH", rootDir.absolutePath, true)
             Os.setenv("XDG_CACHE_HOME", rootDir.absolutePath, true)
-            initialized = true
         }
+    }
+
+    private fun resolveFontDirs(context: Context): List<String> {
+        val dirs = LinkedHashSet<String>(DEFAULT_FONT_DIRS.size + 2)
+        dirs.addAll(DEFAULT_FONT_DIRS)
+        runCatching {
+            val externalDir = File(PathHelper.getCachePath(), "fonts")
+            if (externalDir.exists() || externalDir.mkdirs()) {
+                dirs.add(externalDir.absolutePath)
+            }
+        }
+        runCatching {
+            val internalDir = File(context.filesDir, "mpv/fonts")
+            if (internalDir.exists() || internalDir.mkdirs()) {
+                dirs.add(internalDir.absolutePath)
+            }
+        }
+        return dirs.toList()
     }
 
     fun buildFontsConfigXml(
@@ -86,7 +119,6 @@ internal object AssFontConfigHelper {
     ): String {
         val sb = StringBuilder(2048)
         sb.append("<?xml version=\"1.0\"?>\n")
-        sb.append("<!DOCTYPE fontconfig SYSTEM \"fonts.dtd\">\n")
         sb.append("<fontconfig>\n")
         for (dir in fontDirs) {
             sb.append("  <dir>").append(escapeXml(dir)).append("</dir>\n")

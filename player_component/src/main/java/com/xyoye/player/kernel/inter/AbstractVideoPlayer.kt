@@ -162,6 +162,11 @@ abstract class AbstractVideoPlayer : InterVideoTrack {
      */
     abstract fun getTcpSpeed(): Long
 
+    /**
+     * 获取调试面板显示的解码/缓冲/字幕状态信息（按内核可选实现）
+     */
+    open fun getPlaybackDebugInfo(): String? = null
+
 
     /*------------轨道信息-------------------*/
 

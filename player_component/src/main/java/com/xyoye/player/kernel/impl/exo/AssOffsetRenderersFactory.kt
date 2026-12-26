@@ -58,7 +58,8 @@ class AssOffsetRenderersFactory(
     context: Context,
     private val assHandler: AssHandler,
     private val subtitleOffsetUsProvider: () -> Long,
-    private val isAssActiveProvider: () -> Boolean = { true }
+    private val isAssActiveProvider: () -> Boolean = { true },
+    private val onAssTimeUpdate: ((mediaTimeUs: Long, force: Boolean) -> Unit)? = null
 ) : RenderersFactory {
 
     private val delegate = FfmpegRenderersFactory(context)
@@ -80,7 +81,8 @@ class AssOffsetRenderersFactory(
         return (base.toMutableList() + AssOffsetRenderer(
             assHandler,
             subtitleOffsetUsProvider,
-            isAssActiveProvider
+            isAssActiveProvider,
+            onAssTimeUpdate
         )).toTypedArray()
     }
 
@@ -107,10 +109,12 @@ class AssOffsetRenderersFactory(
 private class AssOffsetRenderer(
     private val assHandler: AssHandler,
     private val subtitleOffsetUsProvider: () -> Long,
-    private val isAssActiveProvider: () -> Boolean
+    private val isAssActiveProvider: () -> Boolean,
+    private val onAssTimeUpdate: ((mediaTimeUs: Long, force: Boolean) -> Unit)?
 ) : NoSampleRenderer() {
 
     private val throttle = AssRenderThrottle()
+    private var forceNextDispatch = false
 
     override fun getName(): String = "AssOffsetRenderer"
 
@@ -120,17 +124,26 @@ private class AssOffsetRenderer(
         val mediaTimeUs = (positionUs - INITIAL_RENDERER_POSITION_OFFSET_US + offsetUs)
             .coerceAtLeast(0L)
         if (throttle.shouldDispatch(isAssActiveProvider(), mediaTimeUs, offsetUs)) {
-            assHandler.videoTime = mediaTimeUs
+            val force = forceNextDispatch
+            forceNextDispatch = false
+            val callback = onAssTimeUpdate
+            if (callback != null) {
+                callback.invoke(mediaTimeUs, force)
+            } else {
+                assHandler.videoTime = mediaTimeUs
+            }
         }
     }
 
     override fun onPositionReset(positionUs: Long, joining: Boolean) {
         super.onPositionReset(positionUs, joining)
         throttle.reset()
+        forceNextDispatch = true
     }
 
     override fun onDisabled() {
         throttle.reset()
+        forceNextDispatch = false
         super.onDisabled()
     }
 

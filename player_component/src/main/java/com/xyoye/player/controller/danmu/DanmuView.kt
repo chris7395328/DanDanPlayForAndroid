@@ -266,6 +266,9 @@ class DanmuView(
     }
 
     override fun onProgressChanged(duration: Long, position: Long) {
+        if (mShowRealFps && !mDanmuLoaded) {
+            invalidate()
+        }
         if (!mDanmuLoaded || !this::mControlWrapper.isInitialized || !mControlWrapper.isPlaying()) {
             return
         }
@@ -825,18 +828,28 @@ class DanmuView(
 
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
-        if (mShowRealFps && mIsDanmuVisible && mDanmuLoaded) {
-            val nowNanos = SystemClock.elapsedRealtimeNanos()
-            mRealDrawTimesNanos.addLast(nowNanos)
-            while (mRealDrawTimesNanos.size > MAX_FPS_SAMPLES) {
-                mRealDrawTimesNanos.removeFirst()
+        if (mShowRealFps) {
+            val density = resources.displayMetrics.density
+            val x = 12f * density
+            var y = height - 16f * density
+            if (mIsDanmuVisible && mDanmuLoaded) {
+                val nowNanos = SystemClock.elapsedRealtimeNanos()
+                mRealDrawTimesNanos.addLast(nowNanos)
+                while (mRealDrawTimesNanos.size > MAX_FPS_SAMPLES) {
+                    mRealDrawTimesNanos.removeFirst()
+                }
+                val fps = DisplayRefreshRateHelper.computeWallClockFps(mRealDrawTimesNanos)
+                val timeSec = (mDanmakuPlayer?.getCurrentTimeMs() ?: 0L) / 1000L
+                val text = String.format(Locale.getDefault(), "fps %.1f | %ds", fps, timeSec)
+                canvas.drawText(text, x, y, mFpsPaint)
+                y -= 16f * density
             }
-            val fps = DisplayRefreshRateHelper.computeWallClockFps(mRealDrawTimesNanos)
-            val timeSec = (mDanmakuPlayer?.getCurrentTimeMs() ?: 0L) / 1000L
-            val text = String.format(Locale.getDefault(), "fps %.1f | %ds", fps, timeSec)
-            val x = 12f * resources.displayMetrics.density
-            val y = height - 16f * resources.displayMetrics.density
-            canvas.drawText(text, x, y, mFpsPaint)
+            if (this::mControlWrapper.isInitialized) {
+                val debugInfo = mControlWrapper.getPlaybackDebugInfo()
+                if (!debugInfo.isNullOrEmpty()) {
+                    canvas.drawText(debugInfo, x, y, mFpsPaint)
+                }
+            }
         }
     }
 }

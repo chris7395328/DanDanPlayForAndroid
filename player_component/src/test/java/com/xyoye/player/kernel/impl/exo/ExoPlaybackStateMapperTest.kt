@@ -97,9 +97,9 @@ class ExoPlaybackStateMapperTest {
         assertEquals(1_500, cfg32Default.bufferForPlaybackMs)
         assertEquals(3_500, cfg32Default.bufferForPlaybackAfterRebufferMs)
         assertEquals((48L * mb).toInt(), cfg32Default.targetBufferBytes)
-        assertEquals(24, cfg32Default.assCacheSizeMb)
-        assertEquals(4_000, cfg32Default.assGlyphSize)
-        assertEquals(1280 * 720, cfg32Default.assMaxRenderPixels)
+        assertEquals(48, cfg32Default.assCacheSizeMb)
+        assertEquals(6_000, cfg32Default.assGlyphSize)
+        assertEquals(0, cfg32Default.assMaxRenderPixels)
         assertEquals((40L * mb).toInt(), cfg32Default.maxSingleFontBytes)
         assertEquals(96L * mb, cfg32Default.maxTotalFontBytes)
 
@@ -121,9 +121,9 @@ class ExoPlaybackStateMapperTest {
         assertEquals(1_500, cfg64Default.bufferForPlaybackMs)
         assertEquals(3_500, cfg64Default.bufferForPlaybackAfterRebufferMs)
         assertEquals((96L * mb).toInt(), cfg64Default.targetBufferBytes)
-        assertEquals(64, cfg64Default.assCacheSizeMb)
-        assertEquals(8_000, cfg64Default.assGlyphSize)
-        assertEquals(1920 * 1080, cfg64Default.assMaxRenderPixels)
+        assertEquals(96, cfg64Default.assCacheSizeMb)
+        assertEquals(10_000, cfg64Default.assGlyphSize)
+        assertEquals(0, cfg64Default.assMaxRenderPixels)
         assertEquals((64L * mb).toInt(), cfg64Default.maxSingleFontBytes)
         assertEquals(256L * mb, cfg64Default.maxTotalFontBytes)
 
@@ -242,13 +242,212 @@ class ExoPlaybackStateMapperTest {
     }
 
     @Test
-    fun assFontConfigHelperEscapesPathsAndAddsCjkAliases() {
-        val xml = AssFontConfigHelper.buildFontsConfigXml("/data/user/0/a&b<c>\"d'e/cache")
+    fun assFontAttachmentMatcherDetectsFontMagicHeaders() {
+        org.junit.Assert.assertTrue(AssFontAttachmentMatcher.hasFontMagicHeader(byteArrayOf(0x00, 0x01, 0x00, 0x00)))
+        org.junit.Assert.assertTrue(AssFontAttachmentMatcher.hasFontMagicHeader("true".toByteArray(Charsets.US_ASCII)))
+        org.junit.Assert.assertTrue(AssFontAttachmentMatcher.hasFontMagicHeader("OTTO".toByteArray(Charsets.US_ASCII)))
+        org.junit.Assert.assertTrue(AssFontAttachmentMatcher.hasFontMagicHeader("ttcf".toByteArray(Charsets.US_ASCII)))
+        org.junit.Assert.assertTrue(AssFontAttachmentMatcher.hasFontMagicHeader("wOFF".toByteArray(Charsets.US_ASCII)))
+        org.junit.Assert.assertTrue(AssFontAttachmentMatcher.hasFontMagicHeader("wOF2".toByteArray(Charsets.US_ASCII)))
+        org.junit.Assert.assertTrue(AssFontAttachmentMatcher.hasFontMagicHeader(byteArrayOf(0x80.toByte(), 0x01, 0x10, 0x00)))
+
+        // Reject non-font headers and too-short slices
+        org.junit.Assert.assertFalse(AssFontAttachmentMatcher.hasFontMagicHeader(byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte())))
+        org.junit.Assert.assertFalse(AssFontAttachmentMatcher.hasFontMagicHeader(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())))
+        org.junit.Assert.assertFalse(AssFontAttachmentMatcher.hasFontMagicHeader("text".toByteArray(Charsets.US_ASCII)))
+        org.junit.Assert.assertFalse(AssFontAttachmentMatcher.hasFontMagicHeader(byteArrayOf(0x00), 1))
+        org.junit.Assert.assertFalse(AssFontAttachmentMatcher.hasFontMagicHeader(ByteArray(0), 0))
+    }
+
+    @Test
+    fun eofAttachmentsSeekPlannerHandlesBeforeCuesAfterCuesSecondarySeekHeadAndEof() {
+        val pos = androidx.media3.extractor.PositionHolder()
+        val fileLen = 1_000_000L
+
+        // 1. Attachments right BEFORE Cues (currentPosition is at end of Cues > attachmentsPos)
+        val beforeCues = EofAttachmentsSeekPlanner()
+        beforeCues.onSeekEntry(EofAttachmentsSeekPlanner.ID_ATTACHMENTS, 900_000L, 40L)
+        pos.position = 5_000L // Cluster 1 return offset
+        val r1 = beforeCues.maybeIntercept(
+            inputLength = fileLen,
+            currentPosition = 980_000L,
+            result = androidx.media3.extractor.Extractor.RESULT_SEEK,
+            seekPosition = pos,
+            sentSeekMap = true,
+            clusterStartedWithoutCues = false,
+            canIntercept = true
+        )
+        assertEquals(androidx.media3.extractor.Extractor.RESULT_SEEK, r1)
+        assertEquals(900_000L, pos.position)
+        org.junit.Assert.assertTrue(beforeCues.onAttachmentsEnd())
+        val r1Back = beforeCues.maybeIntercept(fileLen, 950_000L, androidx.media3.extractor.Extractor.RESULT_CONTINUE, pos, true, false, true)
+        assertEquals(androidx.media3.extractor.Extractor.RESULT_SEEK, r1Back)
+        assertEquals(5_000L, pos.position)
+
+        // 2. Attachments AFTER Cues
+        val afterCues = EofAttachmentsSeekPlanner()
+        afterCues.onSeekEntry(EofAttachmentsSeekPlanner.ID_ATTACHMENTS, 990_000L, 40L)
+        pos.position = 4_000L
+        val r2 = afterCues.maybeIntercept(fileLen, 950_000L, androidx.media3.extractor.Extractor.RESULT_SEEK, pos, true, false, true)
+        assertEquals(androidx.media3.extractor.Extractor.RESULT_SEEK, r2)
+        assertEquals(990_000L, pos.position)
+
+        // 3. Secondary SeekHead at EOF pointing to Attachments (two-hop seek)
+        val twoHop = EofAttachmentsSeekPlanner()
+        twoHop.onSeekEntry(EofAttachmentsSeekPlanner.ID_SEEK_HEAD, 995_000L, 40L)
+        // Ignore backwards/self SeekHead reference
+        twoHop.onSeekEntry(EofAttachmentsSeekPlanner.ID_SEEK_HEAD, 30L, 40L)
+        assertEquals(995_000L, twoHop.secondarySeekHeadPosition)
+        pos.position = 6_000L
+        val hop1 = twoHop.maybeIntercept(fileLen, 980_000L, androidx.media3.extractor.Extractor.RESULT_SEEK, pos, true, false, true)
+        assertEquals(androidx.media3.extractor.Extractor.RESULT_SEEK, hop1)
+        assertEquals(995_000L, pos.position)
+        // Secondary SeekHead reveals Attachments at 910_000L and ignores self-ref
+        twoHop.onSeekEntry(EofAttachmentsSeekPlanner.ID_SEEK_HEAD, 40L, 995_000L)
+        twoHop.onSeekEntry(EofAttachmentsSeekPlanner.ID_ATTACHMENTS, 910_000L, 995_000L)
+        org.junit.Assert.assertTrue(twoHop.onSecondarySeekHeadEnd(fileLen))
+        val hop2 = twoHop.maybeIntercept(fileLen, 996_000L, androidx.media3.extractor.Extractor.RESULT_CONTINUE, pos, true, false, true)
+        assertEquals(androidx.media3.extractor.Extractor.RESULT_SEEK, hop2)
+        assertEquals(910_000L, pos.position)
+        org.junit.Assert.assertTrue(twoHop.onAttachmentsEnd())
+        val hop3 = twoHop.maybeIntercept(fileLen, 940_000L, androidx.media3.extractor.Extractor.RESULT_CONTINUE, pos, true, false, true)
+        assertEquals(androidx.media3.extractor.Extractor.RESULT_SEEK, hop3)
+        assertEquals(6_000L, pos.position)
+
+        // 4. Secondary SeekHead at EOF with NO Attachments cleanly returns to Cluster 1
+        val noAttach = EofAttachmentsSeekPlanner()
+        noAttach.onSeekEntry(EofAttachmentsSeekPlanner.ID_SEEK_HEAD, 995_000L, 40L)
+        pos.position = 7_000L
+        assertEquals(androidx.media3.extractor.Extractor.RESULT_SEEK, noAttach.maybeIntercept(fileLen, 980_000L, androidx.media3.extractor.Extractor.RESULT_SEEK, pos, true, false, true))
+        org.junit.Assert.assertTrue(noAttach.onSecondarySeekHeadEnd(fileLen))
+        assertEquals(androidx.media3.extractor.Extractor.RESULT_SEEK, noAttach.maybeIntercept(fileLen, 996_000L, androidx.media3.extractor.Extractor.RESULT_CONTINUE, pos, true, false, true))
+        assertEquals(7_000L, pos.position)
+
+        // 5. RESULT_END_OF_INPUT during EOF Attachments seek flushes pending attachment and returns to Cluster 1
+        val eofDuring = EofAttachmentsSeekPlanner()
+        eofDuring.onSeekEntry(EofAttachmentsSeekPlanner.ID_ATTACHMENTS, 990_000L, 40L)
+        pos.position = 8_000L
+        assertEquals(androidx.media3.extractor.Extractor.RESULT_SEEK, eofDuring.maybeIntercept(fileLen, 950_000L, androidx.media3.extractor.Extractor.RESULT_SEEK, pos, true, false, true))
+        var flushed = false
+        val eofRecover = eofDuring.maybeIntercept(
+            inputLength = fileLen,
+            currentPosition = fileLen,
+            result = androidx.media3.extractor.Extractor.RESULT_END_OF_INPUT,
+            seekPosition = pos,
+            sentSeekMap = true,
+            clusterStartedWithoutCues = false,
+            canIntercept = true,
+            onEofDuringAttachments = { flushed = true }
+        )
+        org.junit.Assert.assertTrue(flushed)
+        assertEquals(androidx.media3.extractor.Extractor.RESULT_SEEK, eofRecover)
+        assertEquals(8_000L, pos.position)
+
+        // 6. No-Cues MKV with Attachments at EOF
+        val noCues = EofAttachmentsSeekPlanner()
+        noCues.onSeekEntry(EofAttachmentsSeekPlanner.ID_ATTACHMENTS, 800_000L, 40L)
+        org.junit.Assert.assertTrue(noCues.hasEofTargetAfter(5_000L))
+        val rNoCues = noCues.maybeIntercept(
+            inputLength = fileLen,
+            currentPosition = 5_000L,
+            result = androidx.media3.extractor.Extractor.RESULT_CONTINUE,
+            seekPosition = pos,
+            sentSeekMap = true,
+            clusterStartedWithoutCues = true,
+            canIntercept = true
+        )
+        assertEquals(androidx.media3.extractor.Extractor.RESULT_SEEK, rNoCues)
+        assertEquals(800_000L, pos.position)
+        org.junit.Assert.assertTrue(noCues.onAttachmentsEnd())
+        assertEquals(androidx.media3.extractor.Extractor.RESULT_SEEK, noCues.maybeIntercept(fileLen, 850_000L, androidx.media3.extractor.Extractor.RESULT_CONTINUE, pos, true, false, true))
+        assertEquals(5_000L, pos.position)
+    }
+
+    @Test
+    fun assFrameBoundsCalculatorClipsRectsChecksThresholdsAndConvertsColors() {
+        val rects = listOf(
+            com.xyoye.player.controller.subtitle.AssTexRect(-10, 20, 50, 40),
+            com.xyoye.player.controller.subtitle.AssTexRect(100, 50, 0, 10),
+            com.xyoye.player.controller.subtitle.AssTexRect(1900, 1060, 50, 40)
+        )
+        val bounds = com.xyoye.player.controller.subtitle.AssFrameBoundsCalculator.computeClippedBounds(rects, 1920, 1080)
+        org.junit.Assert.assertNotNull(bounds)
+        assertEquals(0, bounds!!.left)
+        assertEquals(20, bounds.top)
+        assertEquals(1920, bounds.right)
+        assertEquals(1080, bounds.bottom)
+        assertEquals(1920 * 1060L, bounds.area)
+
+        org.junit.Assert.assertNull(
+            com.xyoye.player.controller.subtitle.AssFrameBoundsCalculator.computeClippedBounds(emptyList(), 1920, 1080)
+        )
+        org.junit.Assert.assertNull(
+            com.xyoye.player.controller.subtitle.AssFrameBoundsCalculator.computeClippedBounds(
+                listOf(com.xyoye.player.controller.subtitle.AssTexRect(2000, 1200, 20, 20)),
+                1920,
+                1080
+            )
+        )
+
+        val compact = com.xyoye.player.controller.subtitle.AssPixelBounds(0, 0, 800, 200)
+        val huge = com.xyoye.player.controller.subtitle.AssPixelBounds(0, 0, 3840, 2160)
+        org.junit.Assert.assertFalse(com.xyoye.player.controller.subtitle.AssFrameBoundsCalculator.shouldComposite(15, compact))
+        org.junit.Assert.assertTrue(com.xyoye.player.controller.subtitle.AssFrameBoundsCalculator.shouldComposite(16, compact))
+        org.junit.Assert.assertFalse(com.xyoye.player.controller.subtitle.AssFrameBoundsCalculator.shouldComposite(40, huge))
+        org.junit.Assert.assertFalse(com.xyoye.player.controller.subtitle.AssFrameBoundsCalculator.shouldComposite(40, null))
+
+        // libass RRGGBBAA (inverted alpha) -> Android AARRGGBB
+        assertEquals(0xFFFFFFFF.toInt(), com.xyoye.player.controller.subtitle.AssFrameBoundsCalculator.assColorToArgb(0xFFFFFF00.toInt()))
+        assertEquals(0x00FF0000, com.xyoye.player.controller.subtitle.AssFrameBoundsCalculator.assColorToArgb(0xFF0000FF.toInt()))
+        assertEquals(0x80112233.toInt(), com.xyoye.player.controller.subtitle.AssFrameBoundsCalculator.assColorToArgb(0x1122337F))
+    }
+
+    @Test
+    fun assFontConfigHelperEscapesPathsOmitsDoctypeAndSeparatesCjkAliases() {
+        val xml = AssFontConfigHelper.buildFontsConfigXml(
+            cacheDirPath = "/data/user/0/a&b<c>\"d'e/cache",
+            fontDirs = listOf("/system/fonts", "/sdcard/custom&fonts")
+        )
+        org.junit.Assert.assertFalse(xml.contains("<!DOCTYPE"))
         org.junit.Assert.assertTrue(xml.contains("<cachedir>/data/user/0/a&amp;b&lt;c&gt;&quot;d&apos;e/cache</cachedir>"))
         org.junit.Assert.assertTrue(xml.contains("<dir>/system/fonts</dir>"))
-        org.junit.Assert.assertTrue(xml.contains("<family>MS PGothic</family>"))
-        org.junit.Assert.assertTrue(xml.contains("<family>Noto Sans CJK JP</family>"))
-        org.junit.Assert.assertTrue(xml.contains("<family>Noto Serif CJK JP</family>"))
+        org.junit.Assert.assertTrue(xml.contains("<dir>/sdcard/custom&amp;fonts</dir>"))
+
+        val msPgothicBlock = xml.substringAfter("<family>MS PGothic</family>").substringBefore("</alias>")
+        org.junit.Assert.assertTrue(msPgothicBlock.indexOf("Noto Sans CJK JP") < msPgothicBlock.indexOf("Noto Sans CJK SC"))
+
+        val yaheiBlock = xml.substringAfter("<family>Microsoft YaHei</family>").substringBefore("</alias>")
+        org.junit.Assert.assertTrue(yaheiBlock.indexOf("Noto Sans CJK SC") < yaheiBlock.indexOf("Noto Sans CJK JP"))
+    }
+
+    @Test
+    fun exoDebugInfoFormatterLabelsHardwareSoftwareAndTenBitAvc() {
+        org.junit.Assert.assertTrue(ExoDebugInfoFormatter.isSoftwareDecoder("c2.android.avc.decoder"))
+        org.junit.Assert.assertTrue(ExoDebugInfoFormatter.isSoftwareDecoder("OMX.google.h264.decoder"))
+        org.junit.Assert.assertTrue(ExoDebugInfoFormatter.isSoftwareDecoder("ffmpeg_audio"))
+        org.junit.Assert.assertFalse(ExoDebugInfoFormatter.isSoftwareDecoder("OMX.MTK.VIDEO.DECODER.AVC"))
+
+        assertEquals("AVC 10b", ExoDebugInfoFormatter.formatCodecLabel("video/avc", "avc1.6E0028", 8))
+        assertEquals("AVC 10b", ExoDebugInfoFormatter.formatCodecLabel("video/avc", "avc1.640028", 10))
+        assertEquals("AVC", ExoDebugInfoFormatter.formatCodecLabel("video/avc", "avc1.640028", 8))
+        assertEquals("HEVC 10b", ExoDebugInfoFormatter.formatCodecLabel("video/hevc", "hvc1.2.4.L150", 10))
+
+        val formatted = ExoDebugInfoFormatter.format(
+            codecLabel = "AVC 10b",
+            videoDecoderName = "c2.android.avc.decoder",
+            videoWidth = 1920,
+            videoHeight = 1080,
+            droppedFrames = 12L,
+            audioDecoderName = "OMX.google.aac.decoder",
+            bufferAheadMs = 15_400L,
+            assWidth = 1920,
+            assHeight = 1080,
+            fontCount = 7
+        )
+        assertEquals(
+            "EXO | V:AVC 10b [android.avc.decoder SW] 1920x1080 drop:12 | A:[google.aac.decoder] | Buf:15.4s | ASS:1920x1080 f:7",
+            formatted
+        )
     }
 
     @Test

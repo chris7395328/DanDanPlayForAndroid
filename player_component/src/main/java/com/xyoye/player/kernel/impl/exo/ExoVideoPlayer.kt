@@ -9,6 +9,7 @@ import android.os.Process
 import android.view.Surface
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -20,10 +21,12 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.Clock
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.RenderersFactory
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.analytics.DefaultAnalyticsCollector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.LoadEventInfo
@@ -51,6 +54,9 @@ import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory
 import io.github.peerless2012.ass.media.type.AssRenderType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -77,6 +83,73 @@ internal object ExoVideoDisplaySizeHelper {
         } else {
             width to (height / pixelWidthHeightRatio).roundToInt().coerceAtLeast(1)
         }
+    }
+}
+
+/**
+ * Formats concise EXO decoder, bit-depth, buffer, and libass diagnostic info for the debug HUD.
+ */
+internal object ExoDebugInfoFormatter {
+    fun isSoftwareDecoder(decoderName: String?): Boolean {
+        val lower = decoderName?.lowercase(Locale.US) ?: return false
+        return lower.contains("c2.android.") ||
+            lower.contains("omx.google.") ||
+            lower.contains("ffmpeg")
+    }
+
+    fun formatCodecLabel(sampleMimeType: String?, codecs: String?, lumaBitdepth: Int): String {
+        val mime = sampleMimeType?.lowercase(Locale.US).orEmpty()
+        val codecLower = codecs?.lowercase(Locale.US).orEmpty()
+        val base = when {
+            mime == MimeTypes.VIDEO_H264 || codecLower.startsWith("avc") -> "AVC"
+            mime == MimeTypes.VIDEO_H265 || codecLower.startsWith("hev") || codecLower.startsWith("hvc") -> "HEVC"
+            mime == MimeTypes.VIDEO_AV1 || codecLower.startsWith("av01") -> "AV1"
+            mime == MimeTypes.VIDEO_VP9 || codecLower.startsWith("vp9") || codecLower.startsWith("vp09") -> "VP9"
+            mime.contains("/") -> mime.substringAfter('/').uppercase(Locale.US)
+            else -> "?"
+        }
+        val isAvc10Bit = codecLower.startsWith("avc1.6e") ||
+            codecLower.startsWith("avc1.7a") ||
+            codecLower.startsWith("avc1.f4") ||
+            codecLower.startsWith("avc3.6e") ||
+            codecLower.startsWith("avc3.7a") ||
+            codecLower.startsWith("avc3.f4")
+        return if (lumaBitdepth == 10 || isAvc10Bit) "$base 10b" else base
+    }
+
+    private fun shortDecoderName(decoderName: String?): String {
+        if (decoderName.isNullOrBlank()) return "?"
+        return decoderName
+            .removePrefix("OMX.")
+            .removePrefix("omx.")
+            .removePrefix("c2.")
+            .take(24)
+    }
+
+    fun format(
+        codecLabel: String,
+        videoDecoderName: String?,
+        videoWidth: Int,
+        videoHeight: Int,
+        droppedFrames: Long,
+        audioDecoderName: String?,
+        bufferAheadMs: Long,
+        assWidth: Int,
+        assHeight: Int,
+        fontCount: Int
+    ): String {
+        val hwSw = if (videoDecoderName.isNullOrBlank()) {
+            "?"
+        } else if (isSoftwareDecoder(videoDecoderName)) {
+            "SW"
+        } else {
+            "HW"
+        }
+        val shortVideo = shortDecoderName(videoDecoderName)
+        val shortAudio = shortDecoderName(audioDecoderName)
+        val bufSec = String.format(Locale.US, "%.1f", bufferAheadMs.coerceAtLeast(0L) / 1000.0)
+        return "EXO | V:$codecLabel [$shortVideo $hwSw] ${videoWidth}x$videoHeight drop:$droppedFrames | " +
+            "A:[$shortAudio] | Buf:${bufSec}s | ASS:${assWidth}x$assHeight f:$fontCount"
     }
 }
 
@@ -114,13 +187,26 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
     private val assHandler = AssHandler(AssRenderType.OVERLAY_CANVAS, assConfig)
     private val assSubtitleParserFactory = AssSubtitleParserFactory(assHandler)
     private val assDialogueDispatcher = AssDialogueDispatcher(assHandler)
+    private val loadedFontCount = AtomicInteger(0)
+    private val totalDroppedFrames = AtomicLong(0L)
+    @Volatile
+    private var videoDecoderName: String? = null
+    @Volatile
+    private var audioDecoderName: String? = null
+    @Volatile
+    private var videoCodecLabel: String = "?"
+
     private val assExtractorsFactory = DefaultExtractorsFactory()
         .withNonBlockingAssMkvSupport(
             subtitleParserFactory = assSubtitleParserFactory,
             assHandler = assHandler,
             dialogueDispatcher = assDialogueDispatcher,
             maxSingleFontBytes = bufferConfig.maxSingleFontBytes,
-            maxTotalFontBytes = bufferConfig.maxTotalFontBytes
+            maxTotalFontBytes = bufferConfig.maxTotalFontBytes,
+            onFontLoaded = {
+                loadedFontCount.incrementAndGet()
+                mAssOverlayView?.notifyFontsChanged()
+            }
         )
 
     @Volatile
@@ -131,7 +217,10 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
             mContext,
             assHandler,
             subtitleOffsetUsProvider = { mSubtitleOffsetUs },
-            isAssActiveProvider = { isAssTrackActive }
+            isAssActiveProvider = { isAssTrackActive },
+            onAssTimeUpdate = { mediaTimeUs, force ->
+                mAssOverlayView?.requestRender(mediaTimeUs, force)
+            }
         )
     }
     private val mTrackSelector: DefaultTrackSelector by lazy { DefaultTrackSelector(mContext) }
@@ -167,6 +256,48 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
 
     private val trackNameProvider by lazy { DefaultTrackNameProvider(mContext.resources) }
 
+    private val debugAnalyticsListener = object : AnalyticsListener {
+        override fun onVideoDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+            initializedTimestampMs: Long,
+            initializationDurationMs: Long
+        ) {
+            videoDecoderName = decoderName
+        }
+
+        override fun onAudioDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+            initializedTimestampMs: Long,
+            initializationDurationMs: Long
+        ) {
+            audioDecoderName = decoderName
+        }
+
+        override fun onVideoInputFormatChanged(
+            eventTime: AnalyticsListener.EventTime,
+            format: Format,
+            decoderReuseEvaluation: DecoderReuseEvaluation?
+        ) {
+            videoCodecLabel = ExoDebugInfoFormatter.formatCodecLabel(
+                sampleMimeType = format.sampleMimeType,
+                codecs = format.codecs,
+                lumaBitdepth = format.colorInfo?.lumaBitdepth ?: Format.NO_VALUE
+            )
+        }
+
+        override fun onDroppedVideoFrames(
+            eventTime: AnalyticsListener.EventTime,
+            droppedFrames: Int,
+            elapsedMs: Long
+        ) {
+            if (droppedFrames > 0) {
+                totalDroppedFrames.addAndGet(droppedFrames.toLong())
+            }
+        }
+    }
+
     override fun initPlayer() {
         // 番剧，字幕优先使用中文，音频优先使用日语
         mTrackSelector.parameters = mTrackSelector.buildUponParameters()
@@ -187,6 +318,7 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
             DefaultAnalyticsCollector(Clock.DEFAULT)
         ).build()
 
+        exoplayer.addAnalyticsListener(debugAnalyticsListener)
         assHandler.init(exoplayer)
         setOptions()
 
@@ -221,6 +353,11 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
         mDataSourceHeaders = headers
         mExternalSubtitles.clear()
         pendingSelectExternalId = null
+        loadedFontCount.set(0)
+        totalDroppedFrames.set(0L)
+        videoDecoderName = null
+        audioDecoderName = null
+        videoCodecLabel = "?"
         assDialogueDispatcher.invalidatePending()
         mMediaSource = buildMediaSource(path, headers)
     }
@@ -277,7 +414,13 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
         exoplayer.setVideoSurface(null)
         mExternalSubtitles.clear()
         pendingSelectExternalId = null
+        loadedFontCount.set(0)
+        totalDroppedFrames.set(0L)
+        videoDecoderName = null
+        audioDecoderName = null
+        videoCodecLabel = "?"
         isAssTrackActive = false
+        mAssOverlayView?.clearFrame()
         mAssOverlayView?.setAssActive(false)
         mIsPreparing = false
         playbackStateMapper.reset()
@@ -328,6 +471,12 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
 
     override fun setSubtitleOffset(offsetMs: Long) {
         mSubtitleOffsetUs = offsetMs * 1000L
+        if (isAssTrackActive && this::exoplayer.isInitialized) {
+            mAssOverlayView?.requestRender(
+                (exoplayer.contentPosition * 1000L + mSubtitleOffsetUs).coerceAtLeast(0L),
+                force = true
+            )
+        }
     }
 
     override fun isPlaying(): Boolean = exoplayer.isPlaying
@@ -358,6 +507,27 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
 
     //not support
     override fun getTcpSpeed(): Long = 0L
+
+    override fun getPlaybackDebugInfo(): String? {
+        if (!this::exoplayer.isInitialized) {
+            return null
+        }
+        val videoSize = exoplayer.videoSize
+        val bufferAheadMs = (exoplayer.bufferedPosition - exoplayer.contentPosition).coerceAtLeast(0L)
+        val (assW, assH) = mAssOverlayView?.getRenderSize() ?: (0 to 0)
+        return ExoDebugInfoFormatter.format(
+            codecLabel = videoCodecLabel,
+            videoDecoderName = videoDecoderName,
+            videoWidth = videoSize.width,
+            videoHeight = videoSize.height,
+            droppedFrames = totalDroppedFrames.get(),
+            audioDecoderName = audioDecoderName,
+            bufferAheadMs = bufferAheadMs,
+            assWidth = assW,
+            assHeight = assH,
+            fontCount = loadedFontCount.get()
+        )
+    }
 
     override fun supportAddTrack(type: TrackType): Boolean {
         return type == TrackType.SUBTITLE
@@ -549,6 +719,12 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
                 assHandler.render?.setStorageSize(
                     exoplayer.videoSize.width,
                     exoplayer.videoSize.height
+                )
+            }
+            if (this::exoplayer.isInitialized) {
+                mAssOverlayView?.requestRender(
+                    (exoplayer.contentPosition * 1000L + mSubtitleOffsetUs).coerceAtLeast(0L),
+                    force = true
                 )
             }
             mPlayerEventListener.onSubtitleTextOutput(MixedSubtitle.fromText(""))

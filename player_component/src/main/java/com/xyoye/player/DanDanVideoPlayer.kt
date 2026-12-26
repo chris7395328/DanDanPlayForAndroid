@@ -184,6 +184,10 @@ class DanDanVideoPlayer(
 
     override fun getTcpSpeed() = mVideoPlayer.getTcpSpeed()
 
+    override fun getPlaybackDebugInfo(): String? {
+        return if (this::mVideoPlayer.isInitialized) mVideoPlayer.getPlaybackDebugInfo() else null
+    }
+
     override fun getRenderView(): InterSurfaceView? {
         return mRenderView
     }

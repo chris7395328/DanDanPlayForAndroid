@@ -14,10 +14,9 @@ import com.xyoye.player.info.PlayerInitializer
 import com.xyoye.player.utils.RenderMeasureHelper
 import com.xyoye.player.wrapper.ControlWrapper
 import io.github.peerless2012.ass.media.AssHandler
-import io.github.peerless2012.ass.media.widget.AssSubtitleView
 
 /**
- * Video-fitted container hosting [AssSubtitleView] for Media3 + libass rendering.
+ * Video-fitted container hosting [AssCanvasRenderView] for Media3 + libass rendering.
  * Keeps ASS surface dimensions synced with [RenderMeasureHelper] so subtitles align
  * precisely with the video frame across phones and 4K TVs.
  */
@@ -32,7 +31,8 @@ class AssSubtitleOverlayView(
     }
 
     private var onSurfaceSizeChangedListener: ((width: Int, height: Int) -> Unit)? = null
-    private var assSubtitleView: AssSubtitleView? = null
+    @OptIn(UnstableApi::class)
+    private var assRenderView: AssCanvasRenderView? = null
     private var isAssActive = false
 
     private val fittedContainer = object : FrameLayout(context) {
@@ -67,10 +67,10 @@ class AssSubtitleOverlayView(
     ) {
         detachAssHandler()
         onSurfaceSizeChangedListener = onSurfaceSizeChanged
-        val subtitleView = AssSubtitleView(context, assHandler)
-        assSubtitleView = subtitleView
+        val renderView = AssCanvasRenderView(context, assHandler)
+        assRenderView = renderView
         fittedContainer.addView(
-            subtitleView,
+            renderView,
             LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         )
         fittedContainer.requestLayout()
@@ -81,22 +81,51 @@ class AssSubtitleOverlayView(
         }
     }
 
+    @OptIn(UnstableApi::class)
     fun detachAssHandler() {
         onSurfaceSizeChangedListener = null
-        assSubtitleView?.let {
+        assRenderView?.let {
             fittedContainer.removeView(it)
         }
-        assSubtitleView = null
+        assRenderView = null
         isAssActive = false
         visibility = GONE
     }
 
+    @OptIn(UnstableApi::class)
     fun setAssActive(active: Boolean) {
         isAssActive = active
-        visibility = if (active && assSubtitleView != null) VISIBLE else GONE
-        if (active && fittedContainer.width > 0 && fittedContainer.height > 0) {
-            onSurfaceSizeChangedListener?.invoke(fittedContainer.width, fittedContainer.height)
+        visibility = if (active && assRenderView != null) VISIBLE else GONE
+        if (!active) {
+            assRenderView?.clearFrame()
+        } else {
+            if (fittedContainer.width > 0 && fittedContainer.height > 0) {
+                onSurfaceSizeChangedListener?.invoke(fittedContainer.width, fittedContainer.height)
+            }
+            assRenderView?.forceRenderCurrent()
         }
+    }
+
+    @OptIn(UnstableApi::class)
+    fun requestRender(mediaTimeUs: Long, force: Boolean = false) {
+        if (isAssActive) {
+            assRenderView?.requestRender(mediaTimeUs, force)
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    fun notifyFontsChanged() {
+        assRenderView?.forceRenderCurrent()
+    }
+
+    @OptIn(UnstableApi::class)
+    fun clearFrame() {
+        assRenderView?.clearFrame()
+    }
+
+    @OptIn(UnstableApi::class)
+    fun getRenderSize(): Pair<Int, Int> {
+        return assRenderView?.getRenderSize() ?: (0 to 0)
     }
 
     fun setScreenScale(screenScale: VideoScreenScale) {

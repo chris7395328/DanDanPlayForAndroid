@@ -22,7 +22,7 @@ open class FfmpegRenderersFactory(context: Context) : DefaultRenderersFactory(co
     init {
         setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON)
         setEnableDecoderFallback(true)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             forceEnableMediaCodecAsynchronousQueueing()
         }
     }

@@ -32,14 +32,14 @@ object ExoPlaybackConfig {
     private const val MIN_TARGET_BUFFER_BYTES_32BIT = 36L * 1024 * 1024
     private const val MAX_TARGET_BUFFER_BYTES_32BIT = 64L * 1024 * 1024
 
-    private const val ASS_CACHE_MB_64BIT = 64
-    private const val ASS_CACHE_MB_32BIT = 24
+    private const val ASS_CACHE_MB_64BIT = 96
+    private const val ASS_CACHE_MB_32BIT = 48
 
-    private const val ASS_GLYPH_SIZE_64BIT = 8_000
-    private const val ASS_GLYPH_SIZE_32BIT = 4_000
+    private const val ASS_GLYPH_SIZE_64BIT = 10_000
+    private const val ASS_GLYPH_SIZE_32BIT = 6_000
 
-    private const val ASS_MAX_PIXELS_64BIT = 1920 * 1080
-    private const val ASS_MAX_PIXELS_32BIT = 1280 * 720
+    private const val ASS_MAX_PIXELS_64BIT = 0
+    private const val ASS_MAX_PIXELS_32BIT = 0
 
     private const val MAX_SINGLE_FONT_BYTES_64BIT = 64 * 1024 * 1024
     private const val MAX_SINGLE_FONT_BYTES_32BIT = 40 * 1024 * 1024
