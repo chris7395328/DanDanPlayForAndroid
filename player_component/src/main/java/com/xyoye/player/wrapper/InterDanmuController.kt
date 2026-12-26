@@ -40,6 +40,36 @@ interface InterDanmuController : InterVideoTrack {
     fun updateDanmuShadow()
 
     /**
+     * 更新弹幕显示区域
+     */
+    fun updateDanmuArea()
+
+    /**
+     * 更新弹幕行间距
+     */
+    fun updateDanmuLineSpacing()
+
+    /**
+     * 更新弹幕顶部边距
+     */
+    fun updateDanmuTopMargin()
+
+    /**
+     * 更新是否允许弹幕重叠
+     */
+    fun updateDanmuAllowOverlap()
+
+    /**
+     * 更新是否合并重复弹幕
+     */
+    fun updateDanmuMergeDuplicate()
+
+    /**
+     * 更新是否屏蔽彩色弹幕
+     */
+    fun updateDanmuBlockColorful()
+
+    /**
      * 更新弹幕偏移时间
      */
     fun updateDanmuOffsetTime()

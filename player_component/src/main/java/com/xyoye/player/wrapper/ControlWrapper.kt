@@ -261,6 +261,30 @@ class ControlWrapper(
         mDanmuController.updateDanmuShadow()
     }
 
+    override fun updateDanmuArea() {
+        mDanmuController.updateDanmuArea()
+    }
+
+    override fun updateDanmuLineSpacing() {
+        mDanmuController.updateDanmuLineSpacing()
+    }
+
+    override fun updateDanmuTopMargin() {
+        mDanmuController.updateDanmuTopMargin()
+    }
+
+    override fun updateDanmuAllowOverlap() {
+        mDanmuController.updateDanmuAllowOverlap()
+    }
+
+    override fun updateDanmuMergeDuplicate() {
+        mDanmuController.updateDanmuMergeDuplicate()
+    }
+
+    override fun updateDanmuBlockColorful() {
+        mDanmuController.updateDanmuBlockColorful()
+    }
+
     override fun updateDanmuOffsetTime() {
         mDanmuController.updateDanmuOffsetTime()
     }

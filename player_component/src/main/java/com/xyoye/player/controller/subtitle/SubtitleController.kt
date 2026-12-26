@@ -3,6 +3,7 @@ package com.xyoye.player.controller.subtitle
 import android.content.Context
 import com.xyoye.data_component.bean.VideoTrackBean
 import com.xyoye.data_component.enums.TrackType
+import com.xyoye.data_component.enums.VideoScreenScale
 import com.xyoye.player.controller.video.InterControllerView
 import com.xyoye.player.wrapper.InterSubtitleController
 import com.xyoye.subtitle.MixedSubtitle
@@ -16,8 +17,10 @@ class SubtitleController(context: Context) : InterSubtitleController {
     private val subtitleTextView = SubtitleTextView(context)
     private val subtitleImageView = SubtitleImageView(context)
     private val externalSubtitleView = ExternalSubtitleView(context)
+    private val assSubtitleOverlayView = AssSubtitleOverlayView(context)
 
     private val subtitleViews: Array<InterControllerView> = arrayOf(
+        assSubtitleOverlayView,
         subtitleTextView,
         subtitleImageView,
         externalSubtitleView
@@ -90,6 +93,18 @@ class SubtitleController(context: Context) : InterSubtitleController {
             return
         }
         externalSubtitleView.setTrackSelected(false)
+    }
+
+    fun getAssOverlayView(): AssSubtitleOverlayView = assSubtitleOverlayView
+
+    fun setScreenScale(screenScale: VideoScreenScale) {
+        assSubtitleOverlayView.setScreenScale(screenScale)
+        subtitleImageView.setScreenScale(screenScale)
+    }
+
+    fun setVideoRotation(degree: Int) {
+        assSubtitleOverlayView.setVideoRotation(degree)
+        subtitleImageView.setVideoRotation(degree)
     }
 
     fun getViews(): Array<InterControllerView> {

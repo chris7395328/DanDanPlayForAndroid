@@ -26,12 +26,8 @@ fun Project.moduleSetup() {
                 )
             }
 
-            getByName("debug") {
-                initWith(buildTypes.getByName("debug"))
-            }
-
             create("beta") {
-                initWith(buildTypes.getByName("beta"))
+                initWith(buildTypes.getByName("release"))
             }
 
             buildTypes.forEach {
@@ -40,16 +36,17 @@ fun Project.moduleSetup() {
         }
 
         compileOptions {
-            sourceCompatibility = JavaVersion.VERSION_1_8
-            targetCompatibility = JavaVersion.VERSION_1_8
+            sourceCompatibility = JavaVersion.VERSION_11
+            targetCompatibility = JavaVersion.VERSION_11
         }
 
         buildFeatures {
             dataBinding = true
+            buildConfig = true
         }
 
-        setupKotlinOptions()
     }
 
+    setupKotlinOptions()
     setupDefaultDependencies()
 }

@@ -3,20 +3,26 @@ package com.xyoye.player.controller.danmu
 import com.xyoye.data_component.enums.PlayerType
 
 /**
- * Pure-Kotlin helpers for synchronizing DanmakuFlameMaster's timer with playback speed and offset.
+ * Pure-Kotlin helpers for synchronizing AkDanmaku's nanosecond timer with playback speed and offset.
  */
 object DanmuSyncHelper {
 
-    const val SYNC_THRESHOLD_MS = 500L
-    const val DANMU_MAX_SCROLL_SPEED_FACTOR = 2.5f
-    const val DANMU_MIN_SCROLL_SPEED_FACTOR = 0.1f
+    const val SYNC_THRESHOLD_MS = 600L
+    const val DEFAULT_FIXED_DURATION_MS = 4000L
+
+    private const val SLOWEST_ROLLING_DURATION_MS = 10_500f
+    private const val ROLLING_DURATION_RANGE_MS = 8_000f
+    private const val REFERENCE_VIEWPORT_DP = 682f
+    private const val MIN_WIDTH_SCALE = 0.85f
+    private const val MAX_WIDTH_SCALE = 1.35f
+    private const val MIN_ROLLING_DURATION_MS = 1_500L
+    private const val MAX_ROLLING_DURATION_MS = 30_000L
 
     /**
-     * Resolves the clock speed passed to `DanmakuContext.setSpeed()`.
+     * Resolves the clock speed passed to `DanmakuPlayer.updatePlaySpeed()`.
      *
+     * AkDanmaku's `DanmakuTimer` steps in floating-point nanoseconds and natively handles `< 1.0x`.
      * IJK does not report consistent accelerated playback, so its danmaku clock stays at 1.0x.
-     * DanmakuFlameMaster's `DrawHandler.syncTimer()` clamps frame deltas to `>= mFrameUpdateRate`,
-     * so speeds below 1.0x are reset to 1.0f here and slowed accurately by `AbsDanmakuSync`.
      */
     fun resolveClockSpeed(playerType: PlayerType, playbackSpeed: Float): Float {
         if (playerType == PlayerType.TYPE_IJK_PLAYER) {
@@ -25,37 +31,58 @@ object DanmuSyncHelper {
         if (!playbackSpeed.isFinite() || playbackSpeed <= 0f) {
             return 1f
         }
-        return playbackSpeed.coerceAtLeast(1f)
+        return playbackSpeed.coerceIn(0.1f, 8.0f)
     }
 
     /**
-     * Resolves the `scrollSpeedFactor` passed to `DanmakuContext.setScrollSpeedFactor()`.
+     * Resolves `DanmakuConfig.rollingDurationMs`.
      *
-     * A scrolling danmaku's wall-clock crossing time is `(initialDuration * effectiveFactor) / clockSpeed`.
-     * When [followVideoSpeed] is true, scroll speed scales with [playbackSpeed] (including `< 1x`).
-     * When false, scroll speed stays at normal 1x speed while the spawn timeline stays synced.
+     * Higher [speedPercent] produces faster scrolling (shorter duration).
+     * When [followVideoSpeed] is true, wall-clock crossing time scales inversely with [playbackSpeed].
+     * When false, wall-clock crossing time stays constant at normal 1x speed while the timeline stays synced.
      */
-    fun resolveScrollSpeedFactor(
+    fun resolveRollingDurationMs(
         speedPercent: Int,
         playerType: PlayerType,
         playbackSpeed: Float,
-        followVideoSpeed: Boolean
-    ): Float {
+        followVideoSpeed: Boolean,
+        viewportWidthPx: Int = 1920,
+        density: Float = 2f
+    ): Long {
         val clampedPercent = speedPercent.coerceIn(0, 100)
-        val baseFactor = (DANMU_MAX_SCROLL_SPEED_FACTOR * (1f - clampedPercent / 100f))
-            .coerceAtLeast(DANMU_MIN_SCROLL_SPEED_FACTOR)
-        val safePlaybackSpeed = if (playbackSpeed.isFinite() && playbackSpeed > 0f) {
-            playbackSpeed
+        val baseMs = SLOWEST_ROLLING_DURATION_MS - (clampedPercent / 100f) * ROLLING_DURATION_RANGE_MS
+        val widthDp = if (viewportWidthPx > 0 && density.isFinite() && density > 0f) {
+            viewportWidthPx / density
         } else {
-            1f
+            REFERENCE_VIEWPORT_DP
         }
+        val widthScale = (widthDp / REFERENCE_VIEWPORT_DP).coerceIn(MIN_WIDTH_SCALE, MAX_WIDTH_SCALE)
+        val scaledBaseMs = baseMs * widthScale
+
+        val safePlaybackSpeed = if (playbackSpeed.isFinite() && playbackSpeed > 0f) playbackSpeed else 1f
         val clockSpeed = resolveClockSpeed(playerType, safePlaybackSpeed)
-        val effectiveFactor = if (followVideoSpeed) {
-            baseFactor * (clockSpeed / safePlaybackSpeed)
+        val effectiveDurationMs = if (followVideoSpeed) {
+            scaledBaseMs * (clockSpeed / safePlaybackSpeed)
         } else {
-            baseFactor * clockSpeed
+            scaledBaseMs * clockSpeed
         }
-        return effectiveFactor.coerceAtLeast(DANMU_MIN_SCROLL_SPEED_FACTOR)
+        return effectiveDurationMs.toLong().coerceIn(MIN_ROLLING_DURATION_MS, MAX_ROLLING_DURATION_MS)
+    }
+
+    /**
+     * Resolves `DanmakuConfig.durationMs` for top/bottom fixed danmaku.
+     * When [followVideoSpeed] is false, scales by clock speed so fixed danmaku stay visible for ~4s wall-clock.
+     */
+    fun resolveFixedDurationMs(
+        playerType: PlayerType,
+        playbackSpeed: Float,
+        followVideoSpeed: Boolean
+    ): Long {
+        if (followVideoSpeed) {
+            return DEFAULT_FIXED_DURATION_MS
+        }
+        val clockSpeed = resolveClockSpeed(playerType, playbackSpeed)
+        return (DEFAULT_FIXED_DURATION_MS * clockSpeed).toLong().coerceIn(1_500L, 30_000L)
     }
 
     /**

@@ -5,11 +5,11 @@
 
     <androidx.core.widget.NestedScrollView
         android:id="@+id/player_setting_nsv"
-        android:layout_width="300dp"
+        android:layout_width="320dp"
         android:layout_height="match_parent"
         android:layout_gravity="end"
         android:background="@color/player_item_bg_color"
-        android:translationX="300dp"
+        android:translationX="320dp"
         tools:translationX="0dp">
 
         <LinearLayout
@@ -21,8 +21,7 @@
             <RelativeLayout
                 android:layout_width="match_parent"
                 android:layout_height="36dp"
-                android:layout_marginTop="5dp"
-                android:orientation="horizontal">
+                android:layout_marginTop="5dp">
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -39,6 +38,7 @@
                     android:layout_alignParentEnd="true"
                     android:layout_centerVertical="true"
                     android:background="@drawable/background_player_setting_text_transparent"
+                    android:focusable="true"
                     android:paddingHorizontal="8dp"
                     android:paddingVertical="5dp"
                     android:text="@string/text_reset"
@@ -48,13 +48,127 @@
                     tools:visibility="visible" />
             </RelativeLayout>
 
+            <!-- 显示区域 (BV-style presets + fine slider) -->
             <RelativeLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:layout_marginTop="15dp"
-                android:layout_marginEnd="10dp"
+                android:layout_marginTop="12dp"
+                android:layout_marginEnd="10dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/text_danmu_area_tips"
+                    android:textColor="@color/text_white_immutable"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/danmu_area_tv"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_alignParentEnd="true"
+                    android:textColor="@color/text_white_immutable"
+                    android:textSize="14sp"
+                    tools:text="100%" />
+            </RelativeLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="6dp"
+                android:layout_marginTop="6dp"
                 android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tv_area_quarter"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="2dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/background_player_setting_text"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:paddingVertical="6dp"
+                    android:text="@string/text_danmu_area_quarter"
+                    android:textColor="@color/text_white_immutable"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tv_area_half"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="2dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/background_player_setting_text"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:paddingVertical="6dp"
+                    android:text="@string/text_danmu_area_half"
+                    android:textColor="@color/text_white_immutable"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tv_area_three_quarter"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="2dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/background_player_setting_text"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:paddingVertical="6dp"
+                    android:text="@string/text_danmu_area_three_quarter"
+                    android:textColor="@color/text_white_immutable"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tv_area_subtitle_safe"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="2dp"
+                    android:layout_weight="1.35"
+                    android:background="@drawable/background_player_setting_text"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:paddingVertical="6dp"
+                    android:text="@string/text_danmu_area_subtitle_safe"
+                    android:textColor="@color/text_white_immutable"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tv_area_full"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="2dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/background_player_setting_text"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:paddingVertical="6dp"
+                    android:text="@string/text_danmu_area_full"
+                    android:textColor="@color/text_white_immutable"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <SeekBar
+                android:id="@+id/danmu_area_sb"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_marginTop="4dp"
+                android:layout_marginEnd="10dp"
+                android:focusable="true"
+                android:max="75"
+                app:theme="@style/Theme.DanDanPlay.SeekBar" />
+
+            <!-- 文字大小 -->
+            <RelativeLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_marginTop="12dp"
+                android:layout_marginEnd="10dp">
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -70,7 +184,7 @@
                     android:layout_alignParentEnd="true"
                     android:textColor="@color/text_white_immutable"
                     android:textSize="14sp"
-                    tools:text="50%" />
+                    tools:text="40%" />
             </RelativeLayout>
 
             <SeekBar
@@ -78,19 +192,19 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:layout_marginTop="5dp"
+                android:layout_marginTop="4dp"
                 android:layout_marginEnd="10dp"
                 android:focusable="true"
                 android:max="100"
                 app:theme="@style/Theme.DanDanPlay.SeekBar" />
 
+            <!-- 弹幕速度 -->
             <RelativeLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:layout_marginTop="20dp"
-                android:layout_marginEnd="10dp"
-                android:orientation="horizontal">
+                android:layout_marginTop="12dp"
+                android:layout_marginEnd="10dp">
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -106,7 +220,7 @@
                     android:layout_alignParentEnd="true"
                     android:textColor="@color/text_white_immutable"
                     android:textSize="14sp"
-                    tools:text="50%" />
+                    tools:text="35%" />
             </RelativeLayout>
 
             <SeekBar
@@ -114,19 +228,19 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:layout_marginTop="5dp"
+                android:layout_marginTop="4dp"
                 android:layout_marginEnd="10dp"
                 android:focusable="true"
                 android:max="100"
                 app:theme="@style/Theme.DanDanPlay.SeekBar" />
 
+            <!-- 文字透明度 -->
             <RelativeLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:layout_marginTop="10dp"
-                android:layout_marginEnd="10dp"
-                android:orientation="horizontal">
+                android:layout_marginTop="12dp"
+                android:layout_marginEnd="10dp">
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -150,19 +264,19 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:layout_marginTop="5dp"
+                android:layout_marginTop="4dp"
                 android:layout_marginEnd="10dp"
                 android:focusable="true"
                 android:max="100"
                 app:theme="@style/Theme.DanDanPlay.SeekBar" />
 
+            <!-- 文字描边宽度 -->
             <RelativeLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:layout_marginTop="10dp"
-                android:layout_marginEnd="10dp"
-                android:orientation="horizontal">
+                android:layout_marginTop="12dp"
+                android:layout_marginEnd="10dp">
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -178,7 +292,7 @@
                     android:layout_alignParentEnd="true"
                     android:textColor="@color/text_white_immutable"
                     android:textSize="14sp"
-                    tools:text="100%" />
+                    tools:text="20%" />
             </RelativeLayout>
 
             <SeekBar
@@ -186,19 +300,19 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:layout_marginTop="5dp"
+                android:layout_marginTop="4dp"
                 android:layout_marginEnd="10dp"
                 android:focusable="true"
                 android:max="100"
                 app:theme="@style/Theme.DanDanPlay.SeekBar" />
 
+            <!-- 文字阴影 -->
             <RelativeLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:layout_marginTop="10dp"
-                android:layout_marginEnd="10dp"
-                android:orientation="horizontal">
+                android:layout_marginTop="12dp"
+                android:layout_marginEnd="10dp">
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -222,17 +336,90 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:layout_marginTop="5dp"
+                android:layout_marginTop="4dp"
                 android:layout_marginEnd="10dp"
                 android:focusable="true"
                 android:max="100"
                 app:theme="@style/Theme.DanDanPlay.SeekBar" />
 
+            <!-- 行间距 -->
+            <RelativeLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_marginTop="12dp"
+                android:layout_marginEnd="10dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/text_danmu_line_spacing_tips"
+                    android:textColor="@color/text_white_immutable"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/danmu_line_spacing_tv"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_alignParentEnd="true"
+                    android:textColor="@color/text_white_immutable"
+                    android:textSize="14sp"
+                    tools:text="20%" />
+            </RelativeLayout>
+
+            <SeekBar
+                android:id="@+id/danmu_line_spacing_sb"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_marginTop="4dp"
+                android:layout_marginEnd="10dp"
+                android:focusable="true"
+                android:max="100"
+                app:theme="@style/Theme.DanDanPlay.SeekBar" />
+
+            <!-- 顶部边距 -->
+            <RelativeLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_marginTop="12dp"
+                android:layout_marginEnd="10dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/text_danmu_top_margin_tips"
+                    android:textColor="@color/text_white_immutable"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/danmu_top_margin_tv"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_alignParentEnd="true"
+                    android:textColor="@color/text_white_immutable"
+                    android:textSize="14sp"
+                    tools:text="0%" />
+            </RelativeLayout>
+
+            <SeekBar
+                android:id="@+id/danmu_top_margin_sb"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_marginTop="4dp"
+                android:layout_marginEnd="10dp"
+                android:focusable="true"
+                android:max="100"
+                app:theme="@style/Theme.DanDanPlay.SeekBar" />
+
+            <!-- 字体加粗 -->
             <RelativeLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginHorizontal="10dp"
-                android:layout_marginTop="15dp">
+                android:layout_marginTop="12dp">
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -252,12 +439,13 @@
                     app:theme="@style/Theme.DanDanPlay.SwitchCompat" />
             </RelativeLayout>
 
+            <!-- 滚动速度跟随倍速 -->
             <RelativeLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginHorizontal="10dp"
-                android:layout_marginTop="12dp"
-                android:layout_marginBottom="10dp">
+                android:layout_marginTop="10dp"
+                android:layout_marginBottom="12dp">
 
                 <TextView
                     android:layout_width="wrap_content"

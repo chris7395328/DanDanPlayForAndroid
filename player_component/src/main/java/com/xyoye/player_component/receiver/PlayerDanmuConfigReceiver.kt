@@ -75,6 +75,42 @@ class PlayerDanmuConfigReceiver(
                 PlayerInitializer.Danmu.shadow = value
                 videoController.getDanmuController().updateDanmuShadow()
             }
+            "danmuArea" -> {
+                val value = valueStr.toIntOrNull() ?: return
+                DanmuConfig.putDanmuArea(value)
+                PlayerInitializer.Danmu.area = value
+                videoController.getDanmuController().updateDanmuArea()
+            }
+            "danmuLineSpacing" -> {
+                val value = valueStr.toIntOrNull() ?: return
+                DanmuConfig.putDanmuLineSpacing(value)
+                PlayerInitializer.Danmu.lineSpacing = value
+                videoController.getDanmuController().updateDanmuLineSpacing()
+            }
+            "danmuTopMargin" -> {
+                val value = valueStr.toIntOrNull() ?: return
+                DanmuConfig.putDanmuTopMargin(value)
+                PlayerInitializer.Danmu.topMargin = value
+                videoController.getDanmuController().updateDanmuTopMargin()
+            }
+            "danmuAllowOverlap" -> {
+                val value = valueStr.toBoolean()
+                DanmuConfig.putDanmuAllowOverlap(value)
+                PlayerInitializer.Danmu.allowOverlap = value
+                videoController.getDanmuController().updateDanmuAllowOverlap()
+            }
+            "danmuMergeDuplicate" -> {
+                val value = valueStr.toBoolean()
+                DanmuConfig.putDanmuMergeDuplicate(value)
+                PlayerInitializer.Danmu.mergeDuplicate = value
+                videoController.getDanmuController().updateDanmuMergeDuplicate()
+            }
+            "danmuBlockColorful" -> {
+                val value = valueStr.toBoolean()
+                DanmuConfig.putDanmuBlockColorful(value)
+                PlayerInitializer.Danmu.blockColorful = value
+                videoController.getDanmuController().updateDanmuBlockColorful()
+            }
             "showMobileDanmu" -> {
                 val value = valueStr.toBoolean()
                 DanmuConfig.putShowMobileDanmu(value)

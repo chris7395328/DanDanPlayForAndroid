@@ -1,13 +1,13 @@
 object Dependencies {
     private object Versions {
-        const val kotlin = "1.7.21"
-        const val kotlin_coroutines = "1.6.4"
+        const val kotlin = "2.2.0"
+        const val kotlin_coroutines = "1.10.2"
         const val arouter = "1.5.2"
-        const val room = "2.4.3"
+        const val room = "2.7.2"
         const val retrofit = "2.9.0"
-        const val moshi = "1.14.0"
-        const val exoplayer = "2.18.1"
-        const val lifecycle = "2.5.1"
+        const val moshi = "1.15.2"
+        const val media3 = "1.8.0"
+        const val lifecycle = "2.6.1"
         const val navigation = "2.3.0"
     }
 
@@ -29,7 +29,7 @@ object Dependencies {
         const val lifecycle_runtime =
             "androidx.lifecycle:lifecycle-runtime-ktx:${Versions.lifecycle}"
 
-        const val activity_ktx = "androidx.activity:activity-ktx:1.6.1"
+        const val activity_ktx = "androidx.activity:activity-ktx:1.7.2"
 
         const val appcompat = "androidx.appcompat:appcompat:1.5.1"
         const val recyclerview = "androidx.recyclerview:recyclerview:1.2.1"
@@ -69,17 +69,25 @@ object Dependencies {
     object Google {
         const val material = "com.google.android.material:material:1.8.0-alpha01"
 
-        const val exoplayer = "com.google.android.exoplayer:exoplayer:${Versions.exoplayer}"
-        const val exoplayer_core =
-            "com.google.android.exoplayer:exoplayer-core:${Versions.exoplayer}"
-        const val exoplayer_dash =
-            "com.google.android.exoplayer:exoplayer-dash:${Versions.exoplayer}"
-        const val exoplayer_hls = "com.google.android.exoplayer:exoplayer-hls:${Versions.exoplayer}"
-        const val exoplayer_smoothstraming =
-            "com.google.android.exoplayer:exoplayer-smoothstreaming:${Versions.exoplayer}"
-        const val exoplayer_rtmp =
-            "com.google.android.exoplayer:extension-rtmp:${Versions.exoplayer}"
+        const val media3_exoplayer = "androidx.media3:media3-exoplayer:${Versions.media3}"
+        const val media3_dash = "androidx.media3:media3-exoplayer-dash:${Versions.media3}"
+        const val media3_hls = "androidx.media3:media3-exoplayer-hls:${Versions.media3}"
+        const val media3_smoothstreaming =
+            "androidx.media3:media3-exoplayer-smoothstreaming:${Versions.media3}"
+        const val media3_rtmp = "androidx.media3:media3-datasource-rtmp:${Versions.media3}"
+        const val media3_ui = "androidx.media3:media3-ui:${Versions.media3}"
+        const val media3_effect = "androidx.media3:media3-effect:${Versions.media3}"
+        const val media3_datasource = "androidx.media3:media3-datasource:${Versions.media3}"
     }
+
+    object Ass {
+        const val ass_media = "io.github.peerless2012:ass-media:0.5.1"
+    }
+
+    object Danmaku {
+        const val akdanmaku = "com.kuaishou:akdanmaku:1.0.3"
+    }
+
     object Huawei {
         const val scan = "com.huawei.hms:scan:1.3.1.300"
     }
@@ -90,7 +98,7 @@ object Dependencies {
 
     object Kotlin {
         const val lib = "org.jetbrains.kotlin:kotlin-stdlib:${Versions.kotlin}"
-        const val stdlib_jdk7 = "org.jetbrains.kotlin:kotlin-stdlib-jdk7:${Versions.kotlin}"
+        const val stdlib_jdk7 = "org.jetbrains.kotlin:kotlin-stdlib:${Versions.kotlin}"
         const val coroutines_core =
             "org.jetbrains.kotlinx:kotlinx-coroutines-core:${Versions.kotlin_coroutines}"
         const val coroutines_android =

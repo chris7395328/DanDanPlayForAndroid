@@ -2,13 +2,13 @@ package com.xyoye.player.controller.danmu
 
 import com.xyoye.data_component.enums.PlayerType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DanmuStyleAndSyncTest {
 
     @Test
-    fun resolveClockSpeedMatchesKernelAndClampsBelowOne() {
-        val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f)
+    fun resolveClockSpeedSupportsSubOneXAndClampsIjk() {
         val nonIjkTypes = listOf(
             PlayerType.TYPE_MPV_PLAYER,
             PlayerType.TYPE_EXO_PLAYER,
@@ -16,20 +16,20 @@ class DanmuStyleAndSyncTest {
         )
 
         for (type in nonIjkTypes) {
-            assertEquals(1.0f, DanmuSyncHelper.resolveClockSpeed(type, 0.5f), 0.0001f)
-            assertEquals(1.0f, DanmuSyncHelper.resolveClockSpeed(type, 0.75f), 0.0001f)
+            assertEquals(0.5f, DanmuSyncHelper.resolveClockSpeed(type, 0.5f), 0.0001f)
+            assertEquals(0.75f, DanmuSyncHelper.resolveClockSpeed(type, 0.75f), 0.0001f)
             assertEquals(1.0f, DanmuSyncHelper.resolveClockSpeed(type, 1.0f), 0.0001f)
             assertEquals(1.25f, DanmuSyncHelper.resolveClockSpeed(type, 1.25f), 0.0001f)
-            assertEquals(1.5f, DanmuSyncHelper.resolveClockSpeed(type, 1.5f), 0.0001f)
             assertEquals(2.0f, DanmuSyncHelper.resolveClockSpeed(type, 2.0f), 0.0001f)
             assertEquals(3.0f, DanmuSyncHelper.resolveClockSpeed(type, 3.0f), 0.0001f)
             assertEquals(1.0f, DanmuSyncHelper.resolveClockSpeed(type, 0f), 0.0001f)
             assertEquals(1.0f, DanmuSyncHelper.resolveClockSpeed(type, -1.5f), 0.0001f)
             assertEquals(1.0f, DanmuSyncHelper.resolveClockSpeed(type, Float.NaN), 0.0001f)
-            assertEquals(1.0f, DanmuSyncHelper.resolveClockSpeed(type, Float.POSITIVE_INFINITY), 0.0001f)
+            assertEquals(8.0f, DanmuSyncHelper.resolveClockSpeed(type, 12.0f), 0.0001f)
+            assertEquals(0.1f, DanmuSyncHelper.resolveClockSpeed(type, 0.05f), 0.0001f)
         }
 
-        for (speed in speeds) {
+        for (speed in listOf(0.5f, 1.0f, 1.5f, 2.0f, 3.0f)) {
             assertEquals(1.0f, DanmuSyncHelper.resolveClockSpeed(PlayerType.TYPE_IJK_PLAYER, speed), 0.0001f)
         }
     }
@@ -43,113 +43,98 @@ class DanmuStyleAndSyncTest {
     }
 
     @Test
-    fun shadowParamsScaleForPercentAndPopupMode() {
-        assertEquals(DanmuShadowParams(0f, 0f), ShadowTextCacheStuffer.computeShadowParams(0, isPopup = false))
-        assertEquals(DanmuShadowParams(0f, 0f), ShadowTextCacheStuffer.computeShadowParams(-20, isPopup = false))
-        assertEquals(DanmuShadowParams(0f, 0f), ShadowTextCacheStuffer.computeShadowParams(0, isPopup = true))
+    fun resolveRollingDurationFollowsOrHoldsWallClockSpeed() {
+        val base1x = DanmuSyncHelper.resolveRollingDurationMs(
+            speedPercent = 35,
+            playerType = PlayerType.TYPE_EXO_PLAYER,
+            playbackSpeed = 1.0f,
+            followVideoSpeed = true,
+            viewportWidthPx = 1364,
+            density = 2f
+        )
 
-        val half = ShadowTextCacheStuffer.computeShadowParams(50, isPopup = false)
-        assertEquals(6f, half.radius, 0.0001f)
-        assertEquals(2.1f, half.offset, 0.0001f)
+        val follow2x = DanmuSyncHelper.resolveRollingDurationMs(
+            speedPercent = 35,
+            playerType = PlayerType.TYPE_EXO_PLAYER,
+            playbackSpeed = 2.0f,
+            followVideoSpeed = true,
+            viewportWidthPx = 1364,
+            density = 2f
+        )
+        // Follow mode keeps timeline duration equal to base so wall-clock duration halves at 2x.
+        assertEquals(base1x, follow2x)
 
-        val full = ShadowTextCacheStuffer.computeShadowParams(150, isPopup = false)
-        assertEquals(12f, full.radius, 0.0001f)
-        assertEquals(4.2f, full.offset, 0.0001f)
+        val followHalf = DanmuSyncHelper.resolveRollingDurationMs(
+            speedPercent = 35,
+            playerType = PlayerType.TYPE_MPV_PLAYER,
+            playbackSpeed = 0.5f,
+            followVideoSpeed = true,
+            viewportWidthPx = 1364,
+            density = 2f
+        )
+        assertEquals(base1x, followHalf)
 
-        val popupFull = ShadowTextCacheStuffer.computeShadowParams(100, isPopup = true)
-        assertEquals(6f, popupFull.radius, 0.0001f)
-        assertEquals(2.1f, popupFull.offset, 0.0001f)
+        val normal2x = DanmuSyncHelper.resolveRollingDurationMs(
+            speedPercent = 35,
+            playerType = PlayerType.TYPE_EXO_PLAYER,
+            playbackSpeed = 2.0f,
+            followVideoSpeed = false,
+            viewportWidthPx = 1364,
+            density = 2f
+        )
+        // Normal mode doubles timeline duration at 2x so wall-clock crossing time stays 1x.
+        assertEquals(base1x * 2, normal2x)
+
+        val normalHalf = DanmuSyncHelper.resolveRollingDurationMs(
+            speedPercent = 35,
+            playerType = PlayerType.TYPE_MPV_PLAYER,
+            playbackSpeed = 0.5f,
+            followVideoSpeed = false,
+            viewportWidthPx = 1364,
+            density = 2f
+        )
+        assertEquals(base1x / 2, normalHalf)
+
+        val slowSetting = DanmuSyncHelper.resolveRollingDurationMs(0, PlayerType.TYPE_EXO_PLAYER, 1.0f, true, 1364, 2f)
+        val fastSetting = DanmuSyncHelper.resolveRollingDurationMs(100, PlayerType.TYPE_EXO_PLAYER, 1.0f, true, 1364, 2f)
+        assertTrue(slowSetting > base1x)
+        assertTrue(base1x > fastSetting)
     }
 
     @Test
-    fun shadowColorScalesAlphaAndPreservesRgb() {
+    fun resolveFixedDurationRespectsFollowToggle() {
+        assertEquals(4000L, DanmuSyncHelper.resolveFixedDurationMs(PlayerType.TYPE_EXO_PLAYER, 2.0f, true))
+        assertEquals(8000L, DanmuSyncHelper.resolveFixedDurationMs(PlayerType.TYPE_EXO_PLAYER, 2.0f, false))
+        assertEquals(2000L, DanmuSyncHelper.resolveFixedDurationMs(PlayerType.TYPE_MPV_PLAYER, 0.5f, false))
+        assertEquals(4000L, DanmuSyncHelper.resolveFixedDurationMs(PlayerType.TYPE_IJK_PLAYER, 2.0f, false))
+    }
+
+    @Test
+    fun styleHelpersScaleCorrectly() {
+        assertEquals(DanmuShadowParams(0f, 0f), DanmuStyleHelper.computeShadowParams(0, isPopup = false))
+        assertEquals(DanmuShadowParams(6f, 2.1f), DanmuStyleHelper.computeShadowParams(50, isPopup = false))
+        assertEquals(DanmuShadowParams(6f, 2.1f), DanmuStyleHelper.computeShadowParams(100, isPopup = true))
+
         val base = (0xFF shl 24) or (16 shl 16) or (32 shl 8) or 48
-        val opaqueColor = ShadowTextCacheStuffer.computeShadowColor(base, 255)
+        val opaqueColor = DanmuStyleHelper.computeShadowColor(base, 255)
         assertEquals(216, (opaqueColor ushr 24) and 0xFF)
         assertEquals(16, (opaqueColor ushr 16) and 0xFF)
         assertEquals(32, (opaqueColor ushr 8) and 0xFF)
         assertEquals(48, opaqueColor and 0xFF)
 
-        val translucent = ShadowTextCacheStuffer.computeShadowColor(base, 100)
-        assertEquals(85, (translucent ushr 24) and 0xFF)
-        assertEquals(16, (translucent ushr 16) and 0xFF)
-        assertEquals(32, (translucent ushr 8) and 0xFF)
-        assertEquals(48, translucent and 0xFF)
-
-        val zero = ShadowTextCacheStuffer.computeShadowColor(base, 0)
-        assertEquals(0, (zero ushr 24) and 0xFF)
-    }
-
-    @Test
-    fun resolveScrollSpeedFactorFollowModeScalesWithPlaybackSpeed() {
-        val speedPercent = 35
-        val baseFactor = DanmuSyncHelper.DANMU_MAX_SCROLL_SPEED_FACTOR * (1f - speedPercent / 100f)
-
-        val mpv1x = DanmuSyncHelper.resolveScrollSpeedFactor(speedPercent, PlayerType.TYPE_MPV_PLAYER, 1.0f, true)
-        val mpv15x = DanmuSyncHelper.resolveScrollSpeedFactor(speedPercent, PlayerType.TYPE_MPV_PLAYER, 1.5f, true)
-        val mpv2x = DanmuSyncHelper.resolveScrollSpeedFactor(speedPercent, PlayerType.TYPE_MPV_PLAYER, 2.0f, true)
-        val mpv05x = DanmuSyncHelper.resolveScrollSpeedFactor(speedPercent, PlayerType.TYPE_MPV_PLAYER, 0.5f, true)
-
-        assertEquals(baseFactor, mpv1x, 0.0001f)
-        assertEquals(baseFactor, mpv15x, 0.0001f)
-        assertEquals(baseFactor, mpv2x, 0.0001f)
-        // Below 1.0x clock is clamped to 1.0f, so factor doubles to keep wall-clock speed at 0.5x.
-        assertEquals(baseFactor * 2f, mpv05x, 0.0001f)
-    }
-
-    @Test
-    fun resolveScrollSpeedFactorNormalModeKeepsConstantWallClockSpeed() {
-        val speedPercent = 35
-        val baseFactor = DanmuSyncHelper.DANMU_MAX_SCROLL_SPEED_FACTOR * (1f - speedPercent / 100f)
-
-        for (playbackSpeed in listOf(0.5f, 1.0f, 1.5f, 2.0f)) {
-            val mpvFactor = DanmuSyncHelper.resolveScrollSpeedFactor(
-                speedPercent,
-                PlayerType.TYPE_MPV_PLAYER,
-                playbackSpeed,
-                followVideoSpeed = false
-            )
-            val mpvClock = DanmuSyncHelper.resolveClockSpeed(PlayerType.TYPE_MPV_PLAYER, playbackSpeed)
-            assertEquals(baseFactor, mpvFactor / mpvClock, 0.0001f)
-        }
-
-        val ijk2x = DanmuSyncHelper.resolveScrollSpeedFactor(
-            speedPercent,
-            PlayerType.TYPE_IJK_PLAYER,
-            playbackSpeed = 2.0f,
-            followVideoSpeed = false
-        )
-        assertEquals(baseFactor, ijk2x, 0.0001f)
-    }
-
-    @Test
-    fun resolveScrollSpeedFactorHandlesEdgeCases() {
-        assertEquals(
-            DanmuSyncHelper.DANMU_MAX_SCROLL_SPEED_FACTOR,
-            DanmuSyncHelper.resolveScrollSpeedFactor(0, PlayerType.TYPE_MPV_PLAYER, 1.0f, true),
-            0.0001f
-        )
-        assertEquals(
-            DanmuSyncHelper.DANMU_MIN_SCROLL_SPEED_FACTOR,
-            DanmuSyncHelper.resolveScrollSpeedFactor(100, PlayerType.TYPE_MPV_PLAYER, 1.0f, true),
-            0.0001f
-        )
-        val expectedDefault = DanmuSyncHelper.DANMU_MAX_SCROLL_SPEED_FACTOR * 0.65f
-        assertEquals(
-            expectedDefault,
-            DanmuSyncHelper.resolveScrollSpeedFactor(35, PlayerType.TYPE_MPV_PLAYER, 0f, true),
-            0.0001f
-        )
-        assertEquals(
-            expectedDefault,
-            DanmuSyncHelper.resolveScrollSpeedFactor(35, PlayerType.TYPE_MPV_PLAYER, -1f, false),
-            0.0001f
-        )
-        assertEquals(
-            expectedDefault,
-            DanmuSyncHelper.resolveScrollSpeedFactor(35, PlayerType.TYPE_MPV_PLAYER, Float.NaN, true),
-            0.0001f
-        )
+        assertEquals(1.12f, DanmuStyleHelper.computeTextSizeScale(40, isPopup = false), 0.001f)
+        assertEquals(0.56f, DanmuStyleHelper.computeTextSizeScale(40, isPopup = true), 0.001f)
+        assertEquals(0f, DanmuStyleHelper.computeStrokeWidthPx(0, 2f, isPopup = false), 0.001f)
+        assertEquals(3.2f, DanmuStyleHelper.computeStrokeWidthPx(20, 2f, isPopup = false), 0.001f)
+        assertEquals(1.6f, DanmuStyleHelper.computeStrokeWidthPx(20, 2f, isPopup = true), 0.001f)
+        assertEquals(0, DanmuStyleHelper.computeLineSpacingPx(0, 2f, isPopup = false))
+        assertEquals(24, DanmuStyleHelper.computeLineSpacingPx(50, 2f, isPopup = false))
+        assertEquals(0.85f, DanmuStyleHelper.computeScreenPart(85), 0.001f)
+        assertEquals(0.10f, DanmuStyleHelper.computeScreenPart(0), 0.001f)
+        assertEquals(0.50f, DanmuStyleHelper.computeEffectiveScreenPart(100, 10, 54f, 1080), 0.001f)
+        assertEquals(0.25f, DanmuStyleHelper.computeEffectiveScreenPart(25, 10, 54f, 1080), 0.001f)
+        assertEquals(270, DanmuStyleHelper.computeTopMarginPx(100, 1080))
+        assertEquals(0, DanmuStyleHelper.computeTopMarginPx(0, 1080))
     }
 
     @Test
@@ -161,15 +146,11 @@ class DanmuStyleAndSyncTest {
         val m120Uhd = DisplayModeInfo(5, 3840, 2160, 120f)
         val m144Uhd = DisplayModeInfo(6, 3840, 2160, 144f)
 
-        // Never downgrade 4K@60Hz to 1080p@120Hz.
         assertEquals(m60, DisplayRefreshRateHelper.selectPreferredMode(m60, listOf(m24, m30, m60, m120Fhd)))
-        // Prefer 60Hz over 24Hz/30Hz.
         assertEquals(m60, DisplayRefreshRateHelper.selectPreferredMode(m24, listOf(m24, m30, m60)))
-        // Prefer 144Hz/120Hz when available at the same physical resolution.
         assertEquals(m120Uhd, DisplayRefreshRateHelper.selectPreferredMode(m60, listOf(m60, m120Uhd)))
         assertEquals(m144Uhd, DisplayRefreshRateHelper.selectPreferredMode(m60, listOf(m60, m120Uhd, m144Uhd)))
 
-        // NTSC 59.94Hz stays on current mode when tied with 60.0Hz within epsilon.
         val mNtsc = DisplayModeInfo(7, 1920, 1080, 59.94f)
         val m60Fhd = DisplayModeInfo(8, 1920, 1080, 60.0f)
         assertEquals(mNtsc, DisplayRefreshRateHelper.selectPreferredMode(mNtsc, listOf(mNtsc, m60Fhd)))

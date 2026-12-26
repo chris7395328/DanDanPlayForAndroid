@@ -55,20 +55,20 @@ dependencies {
 
     implementation(project(":common_component"))
     implementation(project(":repository:panel_switch"))
-    implementation(project(":repository:danmaku"))
     implementation(project(":repository:video_cache"))
 
     implementation(Dependencies.Github.keyboard_panel)
 
-    // TODO 暂时移除，编译出64位后再考虑重新添加
-    //implementation "com.github.ctiao:ndkbitmap-armv7a:0.9.21"
-
-    implementation(Dependencies.Google.exoplayer)
-    implementation(Dependencies.Google.exoplayer_core)
-    implementation(Dependencies.Google.exoplayer_dash)
-    implementation(Dependencies.Google.exoplayer_hls)
-    implementation(Dependencies.Google.exoplayer_smoothstraming)
-    implementation(Dependencies.Google.exoplayer_rtmp)
+    implementation(Dependencies.Google.media3_exoplayer)
+    implementation(Dependencies.Google.media3_dash)
+    implementation(Dependencies.Google.media3_hls)
+    implementation(Dependencies.Google.media3_smoothstreaming)
+    implementation(Dependencies.Google.media3_rtmp)
+    implementation(Dependencies.Google.media3_ui)
+    implementation(Dependencies.Google.media3_effect)
+    implementation(Dependencies.Google.media3_datasource)
+    implementation(Dependencies.Ass.ass_media)
+    implementation(Dependencies.Danmaku.akdanmaku)
 
     implementation(Dependencies.VLC.vlc)
     mpvNative(Dependencies.MPV.libmpv)

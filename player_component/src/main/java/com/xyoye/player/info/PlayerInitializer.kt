@@ -59,6 +59,12 @@ object PlayerInitializer {
         const val DEFAULT_SPEED_FOLLOW_VIDEO = true
         const val DEFAULT_BOLD = false
         const val DEFAULT_SHADOW = 0
+        const val DEFAULT_AREA = 100
+        const val DEFAULT_LINE_SPACING = 20
+        const val DEFAULT_TOP_MARGIN = 0
+        const val DEFAULT_ALLOW_OVERLAP = false
+        const val DEFAULT_MERGE_DUPLICATE = true
+        const val DEFAULT_BLOCK_COLORFUL = false
         const val DEFAULT_MOBILE_ENABLE = true
         const val DEFAULT_TOP_ENABLE = true
         const val DEFAULT_BOTTOM_ENABLE = true
@@ -74,6 +80,12 @@ object PlayerInitializer {
         var speedFollowVideo = DEFAULT_SPEED_FOLLOW_VIDEO
         var bold = DEFAULT_BOLD
         var shadow = DEFAULT_SHADOW
+        var area = DEFAULT_AREA
+        var lineSpacing = DEFAULT_LINE_SPACING
+        var topMargin = DEFAULT_TOP_MARGIN
+        var allowOverlap = DEFAULT_ALLOW_OVERLAP
+        var mergeDuplicate = DEFAULT_MERGE_DUPLICATE
+        var blockColorful = DEFAULT_BLOCK_COLORFUL
         var mobileDanmu = DEFAULT_MOBILE_ENABLE
         var topDanmu = DEFAULT_TOP_ENABLE
         var bottomDanmu = DEFAULT_BOTTOM_ENABLE

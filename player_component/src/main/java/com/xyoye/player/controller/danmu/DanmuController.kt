@@ -42,6 +42,30 @@ class DanmuController(context: Context) : InterDanmuController {
         danmuView.updateDanmuShadow()
     }
 
+    override fun updateDanmuArea() {
+        danmuView.updateDanmuArea()
+    }
+
+    override fun updateDanmuLineSpacing() {
+        danmuView.updateDanmuLineSpacing()
+    }
+
+    override fun updateDanmuTopMargin() {
+        danmuView.updateDanmuTopMargin()
+    }
+
+    override fun updateDanmuAllowOverlap() {
+        danmuView.updateDanmuAllowOverlap()
+    }
+
+    override fun updateDanmuMergeDuplicate() {
+        danmuView.updateDanmuMergeDuplicate()
+    }
+
+    override fun updateDanmuBlockColorful() {
+        danmuView.updateDanmuBlockColorful()
+    }
+
     override fun updateDanmuOffsetTime() {
         danmuView.updateOffsetTime()
     }

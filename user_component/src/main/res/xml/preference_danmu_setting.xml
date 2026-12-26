@@ -38,6 +38,24 @@
             app:icon="@drawable/ic_player_setting_draw_mothed" />
 
         <SwitchPreference
+            android:key="danmu_allow_overlap"
+            android:summary="弹幕密集时允许相互重叠显示，避免丢弃弹幕"
+            android:title="允许弹幕重叠"
+            app:icon="@drawable/ic_player_setting_draw_mothed" />
+
+        <SwitchPreference
+            android:key="danmu_merge_duplicate"
+            android:summary="自动合并短时间内重复出现的相同弹幕"
+            android:title="合并重复弹幕"
+            app:icon="@drawable/ic_player_setting_danmu_block" />
+
+        <SwitchPreference
+            android:key="danmu_block_colorful"
+            android:summary="仅保留白色弹幕，屏蔽其他彩色弹幕"
+            android:title="屏蔽彩色弹幕"
+            app:icon="@drawable/ic_player_setting_danmu_block" />
+
+        <SwitchPreference
             android:key="danmu_cloud_block"
             android:summary="根据弹弹云端数据，屏蔽弹幕"
             android:title="弹幕云屏蔽"

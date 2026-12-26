@@ -1,42 +1,43 @@
 package com.xyoye.player.kernel.impl.exo
 
 import android.net.Uri
-import com.google.android.exoplayer2.C
-import com.google.android.exoplayer2.MediaItem
-import com.google.android.exoplayer2.database.StandaloneDatabaseProvider
-import com.google.android.exoplayer2.ext.rtmp.RtmpDataSource
-import com.google.android.exoplayer2.source.MediaSource
-import com.google.android.exoplayer2.source.ProgressiveMediaSource
-import com.google.android.exoplayer2.source.dash.DashMediaSource
-import com.google.android.exoplayer2.source.hls.HlsMediaSource
-import com.google.android.exoplayer2.source.smoothstreaming.SsMediaSource
-import com.google.android.exoplayer2.upstream.DataSource
-import com.google.android.exoplayer2.upstream.DefaultDataSource
-import com.google.android.exoplayer2.upstream.DefaultHttpDataSource
-import com.google.android.exoplayer2.upstream.cache.Cache
-import com.google.android.exoplayer2.upstream.cache.CacheDataSource
-import com.google.android.exoplayer2.upstream.cache.LeastRecentlyUsedCacheEvictor
-import com.google.android.exoplayer2.upstream.cache.SimpleCache
-import com.google.android.exoplayer2.util.Util
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.Cache
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.rtmp.RtmpDataSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.text.SubtitleParser
 import com.xyoye.common_component.base.app.BaseApplication
 import com.xyoye.common_component.utils.PathHelper
-import java.util.*
+import java.util.Locale
 
 /**
  * Created by xyoye on 2020/10/30.
  */
 
+@UnstableApi
 object ExoMediaSourceHelper {
 
     private lateinit var mCache: Cache
 
     private val mUserAgent: String = Util.getUserAgent(
         BaseApplication.getAppContext(),
-        BaseApplication.getAppContext().applicationInfo.name
+        BaseApplication.getAppContext().applicationInfo.name ?: "DanDanPlay"
     )
-    private val mHttpDataSourceFactory = DefaultHttpDataSource.Factory()
-        .setUserAgent(mUserAgent)
-        .setAllowCrossProtocolRedirects(true)
 
     fun getMediaSource(uri: String): MediaSource {
         return getMediaSource(uri, null, false)
@@ -50,33 +51,68 @@ object ExoMediaSourceHelper {
         return getMediaSource(uri, null, isCache)
     }
 
-    fun getMediaSource(uri: String, headers: Map<String, String>?, isCache: Boolean): MediaSource {
+    fun getMediaSource(
+        uri: String,
+        headers: Map<String, String>? = null,
+        isCache: Boolean = false,
+        extractorsFactory: ExtractorsFactory? = null,
+        subtitleParserFactory: SubtitleParser.Factory? = null,
+        subtitleConfigurations: List<MediaItem.SubtitleConfiguration> = emptyList()
+    ): MediaSource {
         val contentUri = Uri.parse(uri)
-        val mediaItem = MediaItem.fromUri(contentUri)
+        val mediaItemBuilder = MediaItem.Builder().setUri(contentUri)
+        inferMimeType(uri)?.let { mediaItemBuilder.setMimeType(it) }
+        if (subtitleConfigurations.isNotEmpty()) {
+            mediaItemBuilder.setSubtitleConfigurations(subtitleConfigurations)
+        }
+        val mediaItem = mediaItemBuilder.build()
 
-        if ("rtmp" == contentUri.scheme) {
-            return ProgressiveMediaSource.Factory(RtmpDataSource.Factory())
-                .createMediaSource(mediaItem)
+        if ("rtmp".equals(contentUri.scheme, ignoreCase = true)) {
+            return if (subtitleConfigurations.isNotEmpty()) {
+                DefaultMediaSourceFactory(
+                    RtmpDataSource.Factory(),
+                    extractorsFactory ?: DefaultExtractorsFactory()
+                ).apply {
+                    subtitleParserFactory?.let { setSubtitleParserFactory(it) }
+                }.createMediaSource(mediaItem)
+            } else {
+                ProgressiveMediaSource.Factory(RtmpDataSource.Factory())
+                    .createMediaSource(mediaItem)
+            }
         }
 
-        headers?.let { setHeaders(it) }
-
-        val dataSourceFactory = if (isCache)
-            getCacheDataSourceFactory()
-        else
-            DefaultDataSource.Factory(BaseApplication.getAppContext(), mHttpDataSourceFactory)
-
-        return when (inferContentType(uri)) {
-            C.CONTENT_TYPE_DASH -> DashMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
-            C.CONTENT_TYPE_SS -> SsMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
-            C.CONTENT_TYPE_HLS -> HlsMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
-            C.CONTENT_TYPE_OTHER -> ProgressiveMediaSource.Factory(dataSourceFactory)
-                .createMediaSource(mediaItem)
-            else -> ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
+        // Build a fresh HttpDataSource.Factory per source so headers from one stream never leak into the next.
+        val httpDataSourceFactory = createHttpDataSourceFactory(headers)
+        val dataSourceFactory = if (isCache) {
+            getCacheDataSourceFactory(httpDataSourceFactory)
+        } else {
+            DefaultDataSource.Factory(BaseApplication.getAppContext(), httpDataSourceFactory)
         }
+
+        val mediaSourceFactory = DefaultMediaSourceFactory(
+            dataSourceFactory,
+            extractorsFactory ?: DefaultExtractorsFactory()
+        )
+        subtitleParserFactory?.let {
+            mediaSourceFactory.setSubtitleParserFactory(it)
+        }
+        return mediaSourceFactory.createMediaSource(mediaItem)
     }
 
-    private fun getCacheDataSourceFactory(): DataSource.Factory {
+    private fun createHttpDataSourceFactory(headers: Map<String, String>?): DefaultHttpDataSource.Factory {
+        val factory = DefaultHttpDataSource.Factory()
+            .setUserAgent(mUserAgent)
+            .setAllowCrossProtocolRedirects(true)
+        if (!headers.isNullOrEmpty()) {
+            headers.entries.find { it.key.equals("User-Agent", ignoreCase = true) }?.let {
+                factory.setUserAgent(it.value)
+            }
+            factory.setDefaultRequestProperties(headers)
+        }
+        return factory
+    }
+
+    private fun getCacheDataSourceFactory(httpDataSourceFactory: DefaultHttpDataSource.Factory): DataSource.Factory {
         if (!this::mCache.isInitialized) {
             mCache = newCache()
         }
@@ -87,7 +123,7 @@ object ExoMediaSourceHelper {
             .setUpstreamDataSourceFactory(
                 DefaultDataSource.Factory(
                     BaseApplication.getAppContext(),
-                    mHttpDataSourceFactory
+                    httpDataSourceFactory
                 )
             )
     }
@@ -100,29 +136,14 @@ object ExoMediaSourceHelper {
         )
     }
 
-    private fun inferContentType(fileName: String): Int {
-        val name = fileName.lowercase(Locale.getDefault())
+    private fun inferMimeType(fileName: String): String? {
+        val name = fileName.lowercase(Locale.ROOT)
         return when {
-            name.contains(".mpd") -> {
-                C.CONTENT_TYPE_DASH
-            }
-            name.contains(".m3u8") -> {
-                C.CONTENT_TYPE_HLS
-            }
-            name.matches(".*\\.ism(l)?(/manifest(\\(.+\\))?)?".toRegex()) -> {
-                C.CONTENT_TYPE_SS
-            }
-            else -> {
-                C.CONTENT_TYPE_OTHER
-            }
+            name.contains(".mpd") -> MimeTypes.APPLICATION_MPD
+            name.contains(".m3u8") -> MimeTypes.APPLICATION_M3U8
+            name.matches(".*\\.ism(l)?(/manifest(\\(.+\\))?)?.*".toRegex()) -> MimeTypes.APPLICATION_SS
+            else -> null
         }
-    }
-
-    private fun setHeaders(headers: Map<String, String>) {
-        headers.entries.find { it.key == "User-Agent" }?.let {
-            mHttpDataSourceFactory.setUserAgent(it.value)
-        }
-        mHttpDataSourceFactory.setDefaultRequestProperties(headers)
     }
 
     fun setCache(cache: Cache) {

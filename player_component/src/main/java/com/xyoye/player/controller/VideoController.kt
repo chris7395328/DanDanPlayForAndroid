@@ -59,8 +59,8 @@ class VideoController(
     private var trackAddedBlock: ((VideoTrackBean) -> Unit)? = null
 
     init {
-        addControlComponent(mDanmuController.getView())
         addControlComponent(*mSubtitleController.getViews())
+        addControlComponent(mDanmuController.getView())
         addControlComponent(gestureView)
         addControlComponent(playerTopView)
         addControlComponent(playerBotView)
@@ -265,6 +265,16 @@ class VideoController(
      */
     fun onSubtitleTextOutput(subtitle: MixedSubtitle) {
         mSubtitleController.onSubtitleTextOutput(subtitle)
+    }
+
+    fun getAssSubtitleOverlayView() = mSubtitleController.getAssOverlayView()
+
+    fun setSubtitleScreenScale(screenScale: com.xyoye.data_component.enums.VideoScreenScale) {
+        mSubtitleController.setScreenScale(screenScale)
+    }
+
+    fun setSubtitleVideoRotation(degree: Int) {
+        mSubtitleController.setVideoRotation(degree)
     }
 
     private fun considerSeekToLastPlay() {

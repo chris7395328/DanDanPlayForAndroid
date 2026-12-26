@@ -39,6 +39,30 @@ object DanmuConfigTable {
     @MMKVFiled
     const val danmuShadow = 0
 
+    //弹幕显示区域百分比 (25..100)
+    @MMKVFiled
+    const val danmuArea = 100
+
+    //弹幕行间距百分比 (0..100)
+    @MMKVFiled
+    const val danmuLineSpacing = 20
+
+    //弹幕顶部边距百分比 (0..100)
+    @MMKVFiled
+    const val danmuTopMargin = 0
+
+    //是否允许弹幕重叠
+    @MMKVFiled
+    const val danmuAllowOverlap = false
+
+    //是否合并重复弹幕
+    @MMKVFiled
+    const val danmuMergeDuplicate = true
+
+    //是否屏蔽彩色弹幕
+    @MMKVFiled
+    const val danmuBlockColorful = false
+
     //是否显示滚动弹幕
     @MMKVFiled
     const val showMobileDanmu = true

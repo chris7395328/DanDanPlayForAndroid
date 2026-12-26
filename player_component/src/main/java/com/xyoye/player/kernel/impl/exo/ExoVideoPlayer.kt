@@ -2,91 +2,136 @@ package com.xyoye.player.kernel.impl.exo
 
 import android.content.Context
 import android.graphics.Point
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.view.Surface
-import com.google.android.exoplayer2.C
-import com.google.android.exoplayer2.DefaultLoadControl
-import com.google.android.exoplayer2.ExoPlayer
-import com.google.android.exoplayer2.LoadControl
-import com.google.android.exoplayer2.PlaybackException
-import com.google.android.exoplayer2.PlaybackParameters
-import com.google.android.exoplayer2.Player
-import com.google.android.exoplayer2.RenderersFactory
-import com.google.android.exoplayer2.Tracks
-import com.google.android.exoplayer2.analytics.DefaultAnalyticsCollector
-import com.google.android.exoplayer2.ext.FfmpegRenderersFactory
-import com.google.android.exoplayer2.source.DefaultMediaSourceFactory
-import com.google.android.exoplayer2.source.LoadEventInfo
-import com.google.android.exoplayer2.source.MediaLoadData
-import com.google.android.exoplayer2.source.MediaSource
-import com.google.android.exoplayer2.source.MediaSourceEventListener
-import com.google.android.exoplayer2.text.Cue
-import com.google.android.exoplayer2.trackselection.DefaultTrackSelector
-import com.google.android.exoplayer2.trackselection.MappingTrackSelector
-import com.google.android.exoplayer2.trackselection.TrackSelectionOverride
-import com.google.android.exoplayer2.trackselection.TrackSelectionParameters
-import com.google.android.exoplayer2.trackselection.TrackSelector
-import com.google.android.exoplayer2.ui.DefaultTrackNameProvider
-import com.google.android.exoplayer2.upstream.DefaultBandwidthMeter
-import com.google.android.exoplayer2.util.Clock
-import com.google.android.exoplayer2.util.EventLogger
-import com.google.android.exoplayer2.video.VideoSize
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
+import androidx.media3.common.text.CueGroup
+import androidx.media3.common.util.Clock
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.RenderersFactory
+import androidx.media3.exoplayer.analytics.DefaultAnalyticsCollector
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MediaSourceEventListener
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
+import androidx.media3.exoplayer.util.EventLogger
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.ui.DefaultTrackNameProvider
 import com.xyoye.common_component.extension.mapByLength
 import com.xyoye.common_component.utils.SupervisorScope
 import com.xyoye.data_component.bean.VideoTrackBean
 import com.xyoye.data_component.enums.TrackType
+import com.xyoye.player.controller.subtitle.AssSubtitleOverlayView
 import com.xyoye.player.info.PlayerInitializer
 import com.xyoye.player.kernel.inter.AbstractVideoPlayer
 import com.xyoye.player.utils.PlayerConstant
 import com.xyoye.subtitle.MixedSubtitle
 import com.xyoye.subtitle.SubtitleType
+import io.github.peerless2012.ass.media.AssHandler
+import io.github.peerless2012.ass.media.AssHandlerConfig
+import io.github.peerless2012.ass.media.kt.withAssMkvSupport
+import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory
+import io.github.peerless2012.ass.media.type.AssRenderType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
  * Created by xyoye on 2020/10/29.
+ *
+ * AndroidX Media3 + libass-android playback kernel.
  */
 
+@OptIn(UnstableApi::class)
 class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Player.Listener {
+
+    private data class ExternalSubtitleEntry(
+        val path: String,
+        val config: MediaItem.SubtitleConfiguration
+    )
+
     private lateinit var exoplayer: ExoPlayer
     private lateinit var mMediaSource: MediaSource
 
-    private val mRenderersFactory: RenderersFactory by lazy { FfmpegRenderersFactory(mContext) }
-    private val mTrackSelector: TrackSelector by lazy { DefaultTrackSelector(mContext) }
+    private val is64Bit = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && Process.is64Bit()
+    private val assConfig = AssHandlerConfig(
+        glyphSize = 10000,
+        cacheSize = if (is64Bit) 128 else 64,
+        maxRenderPixels = if (is64Bit) 2560 * 1440 else 1920 * 1080
+    )
+    private val assHandler = AssHandler(AssRenderType.OVERLAY_OPEN_GL, assConfig)
+    private val assSubtitleParserFactory = AssSubtitleParserFactory(assHandler)
+    private val assExtractorsFactory = DefaultExtractorsFactory()
+        .withAssMkvSupport(assSubtitleParserFactory, assHandler)
+
+    @Volatile
+    private var mSubtitleOffsetUs = 0L
+
+    private val mRenderersFactory: RenderersFactory by lazy {
+        AssOffsetRenderersFactory(mContext, assHandler) { mSubtitleOffsetUs }
+    }
+    private val mTrackSelector: DefaultTrackSelector by lazy { DefaultTrackSelector(mContext) }
     private val mLoadControl: LoadControl by lazy { DefaultLoadControl() }
     private lateinit var mSpeedPlaybackParameters: PlaybackParameters
     private lateinit var mMediaSourceEventListener: MediaSourceEventListener
 
     private var subtitleType = SubtitleType.UN_KNOW
-
     private var mIsPreparing = false
+    private var isAssTrackActive = false
+    private var mAssOverlayView: AssSubtitleOverlayView? = null
 
-    // 将 EXO 状态统一转换为播放器控制层状态
+    private var mDataSourcePath: String? = null
+    private var mDataSourceHeaders: Map<String, String>? = null
+    private val mExternalSubtitles = mutableListOf<ExternalSubtitleEntry>()
+    private var nextExternalSubtitleId = 128
+    private var pendingSelectExternalId: String? = null
+
+    // 将 Media3 状态统一转换为播放器控制层状态
     private val playbackStateMapper = ExoPlaybackStateMapper()
 
     private val trackNameProvider by lazy { DefaultTrackNameProvider(mContext.resources) }
 
     override fun initPlayer() {
-        //番剧，字幕优先使用中文，音频优先使用日语
-        mTrackSelector.parameters = TrackSelectionParameters.Builder(mContext)
+        // 番剧，字幕优先使用中文，音频优先使用日语
+        mTrackSelector.parameters = mTrackSelector.buildUponParameters()
             .setPreferredTextLanguage("zh")
             .setPreferredAudioLanguage("jap")
             .build()
 
+        val defaultMediaSourceFactory = DefaultMediaSourceFactory(mContext, assExtractorsFactory)
+            .setSubtitleParserFactory(assSubtitleParserFactory)
+
         exoplayer = ExoPlayer.Builder(
             mContext,
             mRenderersFactory,
-            DefaultMediaSourceFactory(mContext),
+            defaultMediaSourceFactory,
             mTrackSelector,
             mLoadControl,
             DefaultBandwidthMeter.getSingletonInstance(mContext),
             DefaultAnalyticsCollector(Clock.DEFAULT)
         ).build()
 
+        assHandler.init(exoplayer)
         setOptions()
 
-        if (PlayerInitializer.isPrintLog && mTrackSelector is MappingTrackSelector) {
+        if (PlayerInitializer.isPrintLog) {
             exoplayer.addAnalyticsListener(
                 EventLogger(ExoVideoPlayer::class.java.simpleName)
             )
@@ -95,12 +140,40 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
         initListener()
     }
 
+    override fun bindAssOverlay(overlay: AssSubtitleOverlayView) {
+        mAssOverlayView = overlay
+        overlay.attachAssHandler(assHandler) { width, height ->
+            assHandler.onSurfaceSizeChanged(width, height)
+        }
+        overlay.setAssActive(isAssTrackActive)
+    }
+
+    override fun unbindAssOverlay() {
+        mAssOverlayView?.detachAssHandler()
+        mAssOverlayView = null
+    }
+
     override fun setDataSource(path: String, headers: Map<String, String>?) {
         if (path.isEmpty()) {
             mPlayerEventListener.onInfo(PlayerConstant.MEDIA_INFO_URL_EMPTY, 0)
             return
         }
-        mMediaSource = ExoMediaSourceHelper.getMediaSource(path, headers)
+        mDataSourcePath = path
+        mDataSourceHeaders = headers
+        mExternalSubtitles.clear()
+        pendingSelectExternalId = null
+        mMediaSource = buildMediaSource(path, headers)
+    }
+
+    private fun buildMediaSource(path: String, headers: Map<String, String>?): MediaSource {
+        return ExoMediaSourceHelper.getMediaSource(
+            uri = path,
+            headers = headers,
+            isCache = false,
+            extractorsFactory = assExtractorsFactory,
+            subtitleParserFactory = assSubtitleParserFactory,
+            subtitleConfigurations = mExternalSubtitles.map { it.config }
+        )
     }
 
     override fun setSurface(surface: Surface) {
@@ -139,21 +212,30 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
 
     override fun reset() {
         exoplayer.stop()
+        exoplayer.clearMediaItems()
         exoplayer.setVideoSurface(null)
+        mExternalSubtitles.clear()
+        pendingSelectExternalId = null
+        isAssTrackActive = false
+        mAssOverlayView?.setAssActive(false)
         mIsPreparing = false
         playbackStateMapper.reset()
     }
 
     override fun release() {
-        exoplayer.apply {
-            removeListener(this@ExoVideoPlayer)
-            SupervisorScope.IO.launch(Dispatchers.Main) {
-                release()
-            }
-        }
-
+        unbindAssOverlay()
+        mExternalSubtitles.clear()
+        pendingSelectExternalId = null
+        isAssTrackActive = false
         mIsPreparing = false
         playbackStateMapper.reset()
+
+        val playerRef = if (this::exoplayer.isInitialized) exoplayer else null
+        playerRef?.removeListener(this@ExoVideoPlayer)
+        SupervisorScope.IO.launch(Dispatchers.Main) {
+            playerRef?.release()
+            assHandler.release()
+        }
     }
 
     override fun seekTo(timeMs: Long) {
@@ -175,10 +257,11 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
 
     override fun setOptions() {
         exoplayer.playWhenReady = true
+        mSubtitleOffsetUs = PlayerInitializer.Subtitle.offsetPosition * 1000L
     }
 
-    //not support
     override fun setSubtitleOffset(offsetMs: Long) {
+        mSubtitleOffsetUs = offsetMs * 1000L
     }
 
     override fun isPlaying(): Boolean = exoplayer.isPlaying
@@ -207,6 +290,46 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
     //not support
     override fun getTcpSpeed(): Long = 0L
 
+    override fun supportAddTrack(type: TrackType): Boolean {
+        return type == TrackType.SUBTITLE
+    }
+
+    override fun addTrack(track: VideoTrackBean): Boolean {
+        if (track.type != TrackType.SUBTITLE) {
+            return false
+        }
+        val subtitlePath = track.type.getSubtitle(track.trackResource)
+        if (subtitlePath.isNullOrEmpty()) {
+            return false
+        }
+        if (mExternalSubtitles.any { it.path == subtitlePath }) {
+            return false
+        }
+        val sourcePath = mDataSourcePath ?: return false
+        val id = (nextExternalSubtitleId++).toString()
+        val config = ExoExternalSubtitleHelper.buildConfiguration(
+            context = mContext,
+            pathOrUrl = subtitlePath,
+            id = id,
+            label = track.name,
+            selectedByDefault = true
+        ) ?: return false
+
+        mExternalSubtitles.add(ExternalSubtitleEntry(subtitlePath, config))
+        mMediaSource = buildMediaSource(sourcePath, mDataSourceHeaders)
+        pendingSelectExternalId = id
+
+        if (this::exoplayer.isInitialized && exoplayer.playbackState != Player.STATE_IDLE) {
+            val savedPosition = exoplayer.currentPosition.coerceAtLeast(0L)
+            val wasPlayWhenReady = exoplayer.playWhenReady
+            mMediaSource.addEventListener(Handler(Looper.getMainLooper()), mMediaSourceEventListener)
+            exoplayer.setMediaSource(mMediaSource, if (savedPosition > 0L) savedPosition else C.TIME_UNSET)
+            exoplayer.prepare()
+            exoplayer.playWhenReady = wasPlayWhenReady
+        }
+        return true
+    }
+
     override fun getTracks(type: TrackType): List<VideoTrackBean> {
         val exoTrackType = getExoTrackType(type) ?: return emptyList()
 
@@ -228,14 +351,14 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
         val exoTrackType = getExoTrackType(track.type) ?: return
 
         val trackIds = track.id?.split("-") ?: return
-        val groupIndex = trackIds.getOrNull(0)?.toInt() ?: return
-        val trackIndex = trackIds.getOrNull(1)?.toInt() ?: return
+        val groupIndex = trackIds.getOrNull(0)?.toIntOrNull() ?: return
+        val trackIndex = trackIds.getOrNull(1)?.toIntOrNull() ?: return
 
         val override = exoplayer.currentTracks.groups.getOrNull(groupIndex)?.let {
             TrackSelectionOverride(it.mediaTrackGroup, trackIndex)
         } ?: return
 
-        mTrackSelector.parameters = TrackSelectionParameters.Builder(mContext)
+        mTrackSelector.parameters = mTrackSelector.buildUponParameters()
             .setTrackTypeDisabled(exoTrackType, false)
             .clearOverridesOfType(exoTrackType)
             .addOverride(override)
@@ -244,10 +367,16 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
 
     override fun deselectTrack(type: TrackType) {
         val exoTrackType = getExoTrackType(type) ?: return
-        mTrackSelector.parameters = TrackSelectionParameters
-            .Builder(mContext)
+        mTrackSelector.parameters = mTrackSelector.buildUponParameters()
+            .clearOverridesOfType(exoTrackType)
             .setTrackTypeDisabled(exoTrackType, true)
             .build()
+        if (type == TrackType.SUBTITLE) {
+            isAssTrackActive = false
+            mAssOverlayView?.setAssActive(false)
+            mPlayerEventListener.onSubtitleTextOutput(MixedSubtitle.fromText(""))
+            mPlayerEventListener.onSubtitleTextOutput(MixedSubtitle.fromBitmap(emptyList()))
+        }
     }
 
     private fun getExoTrackType(type: TrackType): Int? {
@@ -288,9 +417,9 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
         }
 
         val hasPlaybackStateEvent = events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) ||
-                events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) ||
-                events.contains(Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED) ||
-                events.contains(Player.EVENT_IS_PLAYING_CHANGED)
+            events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) ||
+            events.contains(Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED) ||
+            events.contains(Player.EVENT_IS_PLAYING_CHANGED)
         // 轨道、画面尺寸等事件不会改变控制层播放状态
         if (!hasPlaybackStateEvent) {
             return
@@ -300,6 +429,57 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
 
     override fun onTracksChanged(tracks: Tracks) {
         subtitleType = SubtitleType.UN_KNOW
+
+        // If an external subtitle was just added, auto-select it once Media3 exposes the track.
+        val pendingId = pendingSelectExternalId
+        if (pendingId != null) {
+            val match = findTrackByFormatId(tracks, C.TRACK_TYPE_TEXT, pendingId)
+            if (match != null) {
+                pendingSelectExternalId = null
+                val (group, trackIndex) = match
+                val alreadySelected = group.isTrackSelected(trackIndex)
+                mTrackSelector.parameters = mTrackSelector.buildUponParameters()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    .addOverride(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
+                    .build()
+                if (!alreadySelected) {
+                    return
+                }
+            }
+        }
+
+        val assActive = tracks.groups.any { group ->
+            group.type == C.TRACK_TYPE_TEXT && group.isSelected &&
+                (0 until group.length).any { index ->
+                    val format = group.getTrackFormat(index)
+                    group.isTrackSelected(index) &&
+                        (format.sampleMimeType == MimeTypes.TEXT_SSA || format.codecs == MimeTypes.TEXT_SSA)
+                }
+        }
+        isAssTrackActive = assActive
+        mAssOverlayView?.setAssActive(assActive)
+        if (assActive) {
+            mPlayerEventListener.onSubtitleTextOutput(MixedSubtitle.fromText(""))
+            mPlayerEventListener.onSubtitleTextOutput(MixedSubtitle.fromBitmap(emptyList()))
+        }
+    }
+
+    private fun findTrackByFormatId(
+        tracks: Tracks,
+        trackType: Int,
+        targetId: String
+    ): Pair<Tracks.Group, Int>? {
+        for (group in tracks.groups) {
+            if (group.type != trackType) continue
+            for (index in 0 until group.length) {
+                val formatId = group.getTrackFormat(index).id ?: continue
+                if (formatId == targetId || formatId.substringAfter(":") == targetId) {
+                    return group to index
+                }
+            }
+        }
+        return null
     }
 
     override fun onPlayerError(error: PlaybackException) {
@@ -307,32 +487,40 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
         mPlayerEventListener.onError(error)
     }
 
-    override fun onCues(cues: MutableList<Cue>) {
-        super.onCues(cues)
-        if (subtitleType == SubtitleType.UN_KNOW && cues.size == 0)
+    override fun onCues(cueGroup: CueGroup) {
+        super.onCues(cueGroup)
+        val cues = cueGroup.cues
+        if (isAssTrackActive && cues.isEmpty()) {
             return
+        }
+        if (subtitleType == SubtitleType.UN_KNOW && cues.isEmpty()) {
+            return
+        }
 
-        //字幕类型仅在第一次输出时初始化
+        // 字幕类型仅在第一次输出时初始化
         if (subtitleType == SubtitleType.UN_KNOW) {
-            subtitleType = if (cues[0].bitmap != null)
+            subtitleType = if (cues[0].bitmap != null) {
                 SubtitleType.BITMAP
-            else
+            } else {
                 SubtitleType.TEXT
+            }
         }
 
         if (subtitleType == SubtitleType.BITMAP) {
-            //以图片输出字幕
+            // 以图片输出字幕
             mPlayerEventListener.onSubtitleTextOutput(MixedSubtitle.fromBitmap(cues))
         } else {
-            //以文字输出字幕
+            // 以文字输出字幕
             val textBuilder = StringBuilder()
             for (cue in cues) {
-                textBuilder.append(cue.text).append("\n")
+                val text = cue.text ?: continue
+                textBuilder.append(text).append("\n")
             }
-            val subtitleText = if (textBuilder.isNotEmpty())
+            val subtitleText = if (textBuilder.isNotEmpty()) {
                 textBuilder.substring(0, textBuilder.length - 1)
-            else
-                textBuilder.toString()
+            } else {
+                ""
+            }
             mPlayerEventListener.onSubtitleTextOutput(
                 MixedSubtitle.fromText(subtitleText)
             )
@@ -340,9 +528,9 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
     }
 
     /**
-     * 将 EXO 当前状态同步到播放器控制层。
+     * 将 Media3 当前状态同步到播放器控制层。
      *
-     * @param player 提供最新聚合状态的 EXO 播放器
+     * @param player 提供最新聚合状态的 Media3 播放器
      */
     private fun dispatchPlaybackState(player: Player) {
         val playState = playbackStateMapper.map(
@@ -358,10 +546,13 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
                 windowIndex: Int,
                 mediaPeriodId: MediaSource.MediaPeriodId?,
                 loadEventInfo: LoadEventInfo,
-                mediaLoadData: MediaLoadData
+                mediaLoadData: MediaLoadData,
+                retryCount: Int
             ) {
-                super.onLoadStarted(windowIndex, mediaPeriodId, loadEventInfo, mediaLoadData)
-                mPlayerEventListener.onPrepared()
+                super.onLoadStarted(windowIndex, mediaPeriodId, loadEventInfo, mediaLoadData, retryCount)
+                if (mIsPreparing) {
+                    mPlayerEventListener.onPrepared()
+                }
             }
         }
         exoplayer.addListener(this)

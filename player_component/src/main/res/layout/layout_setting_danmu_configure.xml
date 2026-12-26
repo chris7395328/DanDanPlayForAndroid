@@ -5,23 +5,22 @@
 
     <androidx.core.widget.NestedScrollView
         android:id="@+id/player_setting_nsv"
-        android:layout_width="300dp"
+        android:layout_width="320dp"
         android:layout_height="match_parent"
         android:layout_gravity="end"
         android:background="@color/player_item_bg_color"
-        android:translationX="300dp"
+        android:translationX="320dp"
         tools:translationX="0dp">
 
         <androidx.constraintlayout.widget.ConstraintLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:paddingBottom="10dp">
+            android:paddingBottom="16dp">
 
             <TextView
                 android:id="@+id/tv_language_title"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_centerVertical="true"
                 android:layout_marginStart="10dp"
                 android:layout_marginTop="15dp"
                 android:text="@string/text_danmu_language_setting"
@@ -92,7 +91,6 @@
                 android:id="@+id/tv_title"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_centerVertical="true"
                 android:layout_marginStart="10dp"
                 android:layout_marginTop="15dp"
                 android:text="@string/text_danmu_block_setting"
@@ -224,18 +222,18 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginEnd="10dp"
+                android:focusable="true"
                 app:layout_constraintBottom_toBottomOf="@id/tv_danmu_enable_tips"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintTop_toTopOf="@id/tv_danmu_enable_tips"
-                app:theme="@style/Theme.DanDanPlay.SwitchCompat"
-                tools:visibility="gone" />
+                app:theme="@style/Theme.DanDanPlay.SwitchCompat" />
 
             <TextView
                 android:id="@+id/tv_line_limit_tips"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="12dp"
                 android:textColor="@color/text_white_immutable"
                 android:textSize="12sp"
                 app:layout_constraintStart_toStartOf="parent"
@@ -247,7 +245,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="8dp"
                 android:background="@drawable/background_player_setting_text"
                 android:focusable="true"
                 android:paddingHorizontal="12dp"
@@ -261,8 +259,6 @@
                 android:id="@+id/et_max_line"
                 android:layout_width="60dp"
                 android:layout_height="wrap_content"
-                android:layout_alignParentEnd="true"
-                android:layout_centerVertical="true"
                 android:layout_marginEnd="20dp"
                 android:gravity="center"
                 android:hint="@string/hint_danmu_line_limit"
@@ -284,7 +280,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="12dp"
                 android:text="@string/text_danmu_screen_count"
                 android:textColor="@color/text_white_immutable"
                 android:textSize="12sp"
@@ -296,7 +292,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="8dp"
                 android:background="@drawable/background_player_setting_text"
                 android:focusable="true"
                 android:paddingHorizontal="12dp"
@@ -325,8 +321,6 @@
                 android:id="@+id/et_screen_max_num"
                 android:layout_width="60dp"
                 android:layout_height="wrap_content"
-                android:layout_alignParentEnd="true"
-                android:layout_centerVertical="true"
                 android:layout_marginEnd="20dp"
                 android:gravity="center"
                 android:hint="@string/hit_danmu_screen_count"
@@ -350,6 +344,94 @@
                 android:visibility="gone"
                 app:constraint_referenced_ids="tv_screen_limit_tips,tv_screen_no_limit,tv_screen_auto_limit,et_screen_max_num"
                 tools:visibility="visible" />
+
+            <androidx.constraintlayout.widget.Barrier
+                android:id="@+id/barrier_after_limits"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                app:barrierDirection="bottom"
+                app:constraint_referenced_ids="tv_line_no_limit,tv_screen_no_limit" />
+
+            <TextView
+                android:id="@+id/tv_display_setting_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_marginTop="16dp"
+                android:text="@string/text_danmu_display_setting"
+                android:textColor="@color/text_white_immutable"
+                android:textSize="16sp"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@id/barrier_after_limits" />
+
+            <TextView
+                android:id="@+id/tv_allow_overlap_tips"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_marginTop="12dp"
+                android:text="@string/text_danmu_allow_overlap_tips"
+                android:textColor="@color/text_white_immutable"
+                android:textSize="13sp"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@id/tv_display_setting_title" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switch_allow_overlap"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
+                android:focusable="true"
+                app:layout_constraintBottom_toBottomOf="@id/tv_allow_overlap_tips"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintTop_toTopOf="@id/tv_allow_overlap_tips"
+                app:theme="@style/Theme.DanDanPlay.SwitchCompat" />
+
+            <TextView
+                android:id="@+id/tv_merge_duplicate_tips"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_marginTop="16dp"
+                android:text="@string/text_danmu_merge_duplicate_tips"
+                android:textColor="@color/text_white_immutable"
+                android:textSize="13sp"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@id/tv_allow_overlap_tips" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switch_merge_duplicate"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
+                android:focusable="true"
+                app:layout_constraintBottom_toBottomOf="@id/tv_merge_duplicate_tips"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintTop_toTopOf="@id/tv_merge_duplicate_tips"
+                app:theme="@style/Theme.DanDanPlay.SwitchCompat" />
+
+            <TextView
+                android:id="@+id/tv_block_colorful_tips"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_marginTop="16dp"
+                android:text="@string/text_danmu_block_colorful_tips"
+                android:textColor="@color/text_white_immutable"
+                android:textSize="13sp"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@id/tv_merge_duplicate_tips" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switch_block_colorful"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
+                android:focusable="true"
+                app:layout_constraintBottom_toBottomOf="@id/tv_block_colorful_tips"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintTop_toTopOf="@id/tv_block_colorful_tips"
+                app:theme="@style/Theme.DanDanPlay.SwitchCompat" />
 
         </androidx.constraintlayout.widget.ConstraintLayout>
 

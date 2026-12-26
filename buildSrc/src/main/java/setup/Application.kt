@@ -13,18 +13,19 @@ import setup.utils.setupSignConfigs
 fun Project.applicationSetup() {
     extensions.getByName<AppExtension>("android").apply {
         compileOptions {
-            sourceCompatibility = JavaVersion.VERSION_1_8
-            targetCompatibility = JavaVersion.VERSION_1_8
+            sourceCompatibility = JavaVersion.VERSION_11
+            targetCompatibility = JavaVersion.VERSION_11
         }
 
         buildFeatures.apply {
             dataBinding.isEnabled = true
+            buildConfig = true
         }
 
-        setupKotlinOptions()
         setupSignConfigs(this@applicationSetup)
         setupOutputApk()
     }
 
+    setupKotlinOptions()
     setupDefaultDependencies()
 }

@@ -113,6 +113,18 @@ abstract class AbstractVideoPlayer : InterVideoTrack {
     open fun updateSubtitleStyle() {
     }
 
+    /**
+     * 绑定 ASS 字幕覆盖层（由支持 libass 的内核实现）
+     */
+    open fun bindAssOverlay(overlay: com.xyoye.player.controller.subtitle.AssSubtitleOverlayView) {
+    }
+
+    /**
+     * 解绑 ASS 字幕覆盖层
+     */
+    open fun unbindAssOverlay() {
+    }
+
     /*------------播放器状态-------------------*/
 
     /**

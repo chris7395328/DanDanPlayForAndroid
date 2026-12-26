@@ -13,8 +13,8 @@ import com.xyoye.data_component.bean.VideoTrackBean
 import com.xyoye.data_component.entity.DanmuBlockEntity
 import com.xyoye.data_component.entity.PlayHistoryEntity
 import com.xyoye.data_component.enums.TrackType
+import com.kuaishou.akdanmaku.data.DanmakuItemData
 import kotlinx.coroutines.launch
-import master.flame.danmaku.danmaku.model.BaseDanmaku
 import java.math.BigDecimal
 
 class PlayerViewModel : BaseViewModel() {
@@ -104,9 +104,9 @@ class PlayerViewModel : BaseViewModel() {
                 .setScale(2, BigDecimal.ROUND_HALF_UP).toString()
 
             val mode = when {
-                sendDanmuBean.isScroll -> BaseDanmaku.TYPE_SCROLL_RL
-                sendDanmuBean.isTop -> BaseDanmaku.TYPE_FIX_TOP
-                else -> BaseDanmaku.TYPE_FIX_BOTTOM
+                sendDanmuBean.isScroll -> DanmakuItemData.DANMAKU_MODE_ROLLING
+                sendDanmuBean.isTop -> DanmakuItemData.DANMAKU_MODE_CENTER_TOP
+                else -> DanmakuItemData.DANMAKU_MODE_CENTER_BOTTOM
             }
 
             val color = sendDanmuBean.color and 0x00FFFFFF
@@ -132,9 +132,9 @@ class PlayerViewModel : BaseViewModel() {
             .toString()
 
         val mode = when {
-            sendDanmuBean.isScroll -> BaseDanmaku.TYPE_SCROLL_RL
-            sendDanmuBean.isTop -> BaseDanmaku.TYPE_FIX_TOP
-            else -> BaseDanmaku.TYPE_FIX_BOTTOM
+            sendDanmuBean.isScroll -> DanmakuItemData.DANMAKU_MODE_ROLLING
+            sendDanmuBean.isTop -> DanmakuItemData.DANMAKU_MODE_CENTER_TOP
+            else -> DanmakuItemData.DANMAKU_MODE_CENTER_BOTTOM
         }
 
         val unixTime = (System.currentTimeMillis() / 1000f).toInt().toString()

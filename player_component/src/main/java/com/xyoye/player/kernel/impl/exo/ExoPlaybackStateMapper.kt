@@ -1,6 +1,6 @@
 package com.xyoye.player.kernel.impl.exo
 
-import com.google.android.exoplayer2.Player
+import androidx.media3.common.Player
 import com.xyoye.data_component.enums.PlayState
 
 /**

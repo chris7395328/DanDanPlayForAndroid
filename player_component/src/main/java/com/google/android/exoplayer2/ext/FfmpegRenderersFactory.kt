@@ -2,19 +2,21 @@ package com.google.android.exoplayer2.ext
 
 import android.content.Context
 import android.os.Handler
-import com.google.android.exoplayer2.DefaultRenderersFactory
-import com.google.android.exoplayer2.Renderer
-import com.google.android.exoplayer2.audio.AudioRendererEventListener
-import com.google.android.exoplayer2.audio.AudioSink
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import com.google.android.exoplayer2.ext.ffmpeg.FfmpegAudioRenderer
-import com.google.android.exoplayer2.mediacodec.MediaCodecSelector
 import java.util.*
 
 /**
  * Created by xyoye on 2020/12/25.
  */
 
-class FfmpegRenderersFactory(context: Context) : DefaultRenderersFactory(context) {
+@UnstableApi
+open class FfmpegRenderersFactory(context: Context) : DefaultRenderersFactory(context) {
 
     init {
         setExtensionRendererMode(EXTENSION_RENDERER_MODE_PREFER)
@@ -30,7 +32,7 @@ class FfmpegRenderersFactory(context: Context) : DefaultRenderersFactory(context
         eventListener: AudioRendererEventListener,
         out: ArrayList<Renderer>
     ) {
-        out.add(FfmpegAudioRenderer())
+        out.add(FfmpegAudioRenderer(eventHandler, eventListener, audioSink))
         super.buildAudioRenderers(
             context,
             extensionRendererMode,

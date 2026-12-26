@@ -8,6 +8,7 @@ repositories {
 }
 
 dependencies {
-    implementation("com.android.tools.build:gradle:7.3.1")
-    implementation(kotlin("gradle-plugin", "1.7.10"))
+    implementation("com.android.tools.build:gradle:8.11.1")
+    implementation(kotlin("gradle-plugin", "2.2.0"))
+    implementation("com.google.devtools.ksp:symbol-processing-gradle-plugin:2.2.0-2.0.2")
 }

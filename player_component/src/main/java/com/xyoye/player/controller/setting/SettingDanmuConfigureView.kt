@@ -5,6 +5,7 @@ import android.util.AttributeSet
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import androidx.core.view.isVisible
+import com.kuaishou.akdanmaku.data.DanmakuItemData
 import com.xyoye.common_component.config.DanmuConfig
 import com.xyoye.common_component.utils.hideKeyboard
 import com.xyoye.data_component.enums.DanmakuLanguage
@@ -12,7 +13,6 @@ import com.xyoye.data_component.enums.SettingViewType
 import com.xyoye.player.info.PlayerInitializer
 import com.xyoye.player_component.R
 import com.xyoye.player_component.databinding.LayoutSettingDanmuConfigureBinding
-import master.flame.danmaku.danmaku.model.BaseDanmaku
 
 /**
  * Created by xyoye on 2022/10/18
@@ -24,7 +24,7 @@ class SettingDanmuConfigureView(
     defStyleAttr: Int = 0
 ) : BaseSettingView<LayoutSettingDanmuConfigureBinding>(context, attrs, defStyleAttr) {
 
-    private var settingMode = BaseDanmaku.TYPE_SCROLL_RL
+    private var settingMode = DanmakuItemData.DANMAKU_MODE_ROLLING
 
     init {
         initView()
@@ -36,6 +36,9 @@ class SettingDanmuConfigureView(
 
     override fun onViewShow() {
         updateLanguage(PlayerInitializer.Danmu.language)
+        viewBinding.switchAllowOverlap.isChecked = PlayerInitializer.Danmu.allowOverlap
+        viewBinding.switchMergeDuplicate.isChecked = PlayerInitializer.Danmu.mergeDuplicate
+        viewBinding.switchBlockColorful.isChecked = PlayerInitializer.Danmu.blockColorful
         applyDanmuConfigureStatus()
     }
 
@@ -81,27 +84,51 @@ class SettingDanmuConfigureView(
 
         viewBinding.llScrollDanmu.setOnFocusChangeListener { _, hasFocus ->
             if (hasFocus) {
-                settingMode = BaseDanmaku.TYPE_SCROLL_RL
+                settingMode = DanmakuItemData.DANMAKU_MODE_ROLLING
                 applyDanmuConfigureStatus()
             }
         }
 
         viewBinding.llTopDanmu.setOnFocusChangeListener { _, hasFocus ->
             if (hasFocus) {
-                settingMode = BaseDanmaku.TYPE_FIX_TOP
+                settingMode = DanmakuItemData.DANMAKU_MODE_CENTER_TOP
                 applyDanmuConfigureStatus()
             }
         }
 
         viewBinding.llBottomDanmu.setOnFocusChangeListener { _, hasFocus ->
             if (hasFocus) {
-                settingMode = BaseDanmaku.TYPE_FIX_BOTTOM
+                settingMode = DanmakuItemData.DANMAKU_MODE_CENTER_BOTTOM
                 applyDanmuConfigureStatus()
             }
         }
 
         viewBinding.switchDanmuEnable.setOnCheckedChangeListener { _, isChecked ->
             updateDanmuEnable(isChecked)
+        }
+
+        viewBinding.switchAllowOverlap.setOnCheckedChangeListener { _, isChecked ->
+            if (PlayerInitializer.Danmu.allowOverlap != isChecked) {
+                PlayerInitializer.Danmu.allowOverlap = isChecked
+                DanmuConfig.putDanmuAllowOverlap(isChecked)
+                mControlWrapper.updateDanmuAllowOverlap()
+            }
+        }
+
+        viewBinding.switchMergeDuplicate.setOnCheckedChangeListener { _, isChecked ->
+            if (PlayerInitializer.Danmu.mergeDuplicate != isChecked) {
+                PlayerInitializer.Danmu.mergeDuplicate = isChecked
+                DanmuConfig.putDanmuMergeDuplicate(isChecked)
+                mControlWrapper.updateDanmuMergeDuplicate()
+            }
+        }
+
+        viewBinding.switchBlockColorful.setOnCheckedChangeListener { _, isChecked ->
+            if (PlayerInitializer.Danmu.blockColorful != isChecked) {
+                PlayerInitializer.Danmu.blockColorful = isChecked
+                DanmuConfig.putDanmuBlockColorful(isChecked)
+                mControlWrapper.updateDanmuBlockColorful()
+            }
         }
 
         viewBinding.tvLineNoLimit.setOnClickListener {
@@ -111,7 +138,6 @@ class SettingDanmuConfigureView(
 
         viewBinding.etMaxLine.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE) {
-                //输入为空或0，设置为无限制
                 val maxLineText = viewBinding.etMaxLine.text.toString()
                 var newMaxLine = maxLineText.toIntOrNull()
                     ?: PlayerInitializer.Danmu.DEFAULT_MAX_LINE
@@ -137,7 +163,6 @@ class SettingDanmuConfigureView(
 
         viewBinding.etScreenMaxNum.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE) {
-                //输入为空，设置为无限制
                 val maxNumText = viewBinding.etScreenMaxNum.text.toString()
                 val newMaxNum = maxNumText.toIntOrNull() ?: PlayerInitializer.Danmu.DEFAULT_MAX_NUM
 
@@ -151,9 +176,9 @@ class SettingDanmuConfigureView(
 
     private fun applyDanmuConfigureStatus() {
         when (settingMode) {
-            BaseDanmaku.TYPE_SCROLL_RL -> applyScrollDanmuConfigure()
-            BaseDanmaku.TYPE_FIX_TOP -> applyTopDanmuConfigure()
-            BaseDanmaku.TYPE_FIX_BOTTOM -> applyBottomDanmuConfigure()
+            DanmakuItemData.DANMAKU_MODE_ROLLING -> applyScrollDanmuConfigure()
+            DanmakuItemData.DANMAKU_MODE_CENTER_TOP -> applyTopDanmuConfigure()
+            DanmakuItemData.DANMAKU_MODE_CENTER_BOTTOM -> applyBottomDanmuConfigure()
         }
     }
 
@@ -219,17 +244,17 @@ class SettingDanmuConfigureView(
 
     private fun updateDanmuEnable(enable: Boolean) {
         when (settingMode) {
-            BaseDanmaku.TYPE_SCROLL_RL -> {
+            DanmakuItemData.DANMAKU_MODE_ROLLING -> {
                 PlayerInitializer.Danmu.mobileDanmu = enable
                 DanmuConfig.putShowMobileDanmu(enable)
                 mControlWrapper.updateMobileDanmuState()
             }
-            BaseDanmaku.TYPE_FIX_TOP -> {
+            DanmakuItemData.DANMAKU_MODE_CENTER_TOP -> {
                 PlayerInitializer.Danmu.topDanmu = enable
                 DanmuConfig.putShowTopDanmu(enable)
                 mControlWrapper.updateTopDanmuState()
             }
-            BaseDanmaku.TYPE_FIX_BOTTOM -> {
+            DanmakuItemData.DANMAKU_MODE_CENTER_BOTTOM -> {
                 PlayerInitializer.Danmu.bottomDanmu = enable
                 DanmuConfig.putShowBottomDanmu(enable)
                 mControlWrapper.updateBottomDanmuState()
@@ -239,15 +264,15 @@ class SettingDanmuConfigureView(
 
     private fun updateMaxLine(line: Int) {
         when (settingMode) {
-            BaseDanmaku.TYPE_SCROLL_RL -> {
+            DanmakuItemData.DANMAKU_MODE_ROLLING -> {
                 PlayerInitializer.Danmu.maxScrollLine = line
                 DanmuConfig.putDanmuScrollMaxLine(line)
             }
-            BaseDanmaku.TYPE_FIX_TOP -> {
+            DanmakuItemData.DANMAKU_MODE_CENTER_TOP -> {
                 PlayerInitializer.Danmu.maxTopLine = line
                 DanmuConfig.putDanmuTopMaxLine(line)
             }
-            BaseDanmaku.TYPE_FIX_BOTTOM -> {
+            DanmakuItemData.DANMAKU_MODE_CENTER_BOTTOM -> {
                 PlayerInitializer.Danmu.maxBottomLine = line
                 DanmuConfig.putDanmuBottomMaxLine(line)
             }
@@ -263,99 +288,131 @@ class SettingDanmuConfigureView(
         applyDanmuConfigureStatus()
     }
 
+    private fun focusCurrentModeTab() {
+        when (settingMode) {
+            DanmakuItemData.DANMAKU_MODE_ROLLING -> viewBinding.llScrollDanmu.requestFocus()
+            DanmakuItemData.DANMAKU_MODE_CENTER_TOP -> viewBinding.llTopDanmu.requestFocus()
+            DanmakuItemData.DANMAKU_MODE_CENTER_BOTTOM -> viewBinding.llBottomDanmu.requestFocus()
+        }
+    }
+
     private fun handleKeyCode(keyCode: Int) {
-        if (viewBinding.tvKeywordBlock.hasFocus()) {
-            when (keyCode) {
-                KeyEvent.KEYCODE_DPAD_UP -> {
-                    if (settingMode == BaseDanmaku.TYPE_SCROLL_RL) {
-                        viewBinding.tvScreenNoLimit.requestFocus()
-                    } else {
-                        viewBinding.tvLineNoLimit.requestFocus()
-                    }
-                }
-                KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    when (settingMode) {
-                        BaseDanmaku.TYPE_SCROLL_RL -> viewBinding.llScrollDanmu.requestFocus()
-                        BaseDanmaku.TYPE_FIX_TOP -> viewBinding.llTopDanmu.requestFocus()
-                        BaseDanmaku.TYPE_FIX_BOTTOM -> viewBinding.llBottomDanmu.requestFocus()
-                    }
-                }
+        when {
+            // 语言选择
+            viewBinding.tvLanguageOrigin.hasFocus() -> when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> viewBinding.switchBlockColorful.requestFocus()
+                KeyEvent.KEYCODE_DPAD_DOWN -> viewBinding.tvKeywordBlock.requestFocus()
+                KeyEvent.KEYCODE_DPAD_LEFT -> viewBinding.tvLanguageTc.requestFocus()
+                KeyEvent.KEYCODE_DPAD_RIGHT -> viewBinding.tvLanguageSc.requestFocus()
             }
-        } else if (viewBinding.llScrollDanmu.hasFocus()) {
-            when (keyCode) {
+            viewBinding.tvLanguageSc.hasFocus() -> when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> viewBinding.switchBlockColorful.requestFocus()
+                KeyEvent.KEYCODE_DPAD_DOWN -> viewBinding.tvKeywordBlock.requestFocus()
+                KeyEvent.KEYCODE_DPAD_LEFT -> viewBinding.tvLanguageOrigin.requestFocus()
+                KeyEvent.KEYCODE_DPAD_RIGHT -> viewBinding.tvLanguageTc.requestFocus()
+            }
+            viewBinding.tvLanguageTc.hasFocus() -> when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> viewBinding.switchBlockColorful.requestFocus()
+                KeyEvent.KEYCODE_DPAD_DOWN -> viewBinding.tvKeywordBlock.requestFocus()
+                KeyEvent.KEYCODE_DPAD_LEFT -> viewBinding.tvLanguageSc.requestFocus()
+                KeyEvent.KEYCODE_DPAD_RIGHT -> viewBinding.tvLanguageOrigin.requestFocus()
+            }
+
+            // 关键字屏蔽
+            viewBinding.tvKeywordBlock.hasFocus() -> when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> viewBinding.tvLanguageOrigin.requestFocus()
+                KeyEvent.KEYCODE_DPAD_DOWN -> focusCurrentModeTab()
+            }
+
+            // 弹幕类型切换
+            viewBinding.llScrollDanmu.hasFocus() -> when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP -> viewBinding.tvKeywordBlock.requestFocus()
                 KeyEvent.KEYCODE_DPAD_LEFT -> viewBinding.llTopDanmu.requestFocus()
                 KeyEvent.KEYCODE_DPAD_RIGHT -> viewBinding.llBottomDanmu.requestFocus()
                 KeyEvent.KEYCODE_DPAD_DOWN -> viewBinding.switchDanmuEnable.requestFocus()
             }
-        } else if (viewBinding.llBottomDanmu.hasFocus()) {
-            when (keyCode) {
+            viewBinding.llBottomDanmu.hasFocus() -> when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP -> viewBinding.tvKeywordBlock.requestFocus()
                 KeyEvent.KEYCODE_DPAD_LEFT -> viewBinding.llScrollDanmu.requestFocus()
                 KeyEvent.KEYCODE_DPAD_RIGHT -> viewBinding.llTopDanmu.requestFocus()
                 KeyEvent.KEYCODE_DPAD_DOWN -> viewBinding.switchDanmuEnable.requestFocus()
             }
-        } else if (viewBinding.llTopDanmu.hasFocus()) {
-            when (keyCode) {
+            viewBinding.llTopDanmu.hasFocus() -> when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP -> viewBinding.tvKeywordBlock.requestFocus()
                 KeyEvent.KEYCODE_DPAD_LEFT -> viewBinding.llBottomDanmu.requestFocus()
                 KeyEvent.KEYCODE_DPAD_RIGHT -> viewBinding.llScrollDanmu.requestFocus()
                 KeyEvent.KEYCODE_DPAD_DOWN -> viewBinding.switchDanmuEnable.requestFocus()
             }
-        } else if (viewBinding.switchDanmuEnable.hasFocus()) {
-            when (keyCode) {
-                KeyEvent.KEYCODE_DPAD_UP -> {
-                    when (settingMode) {
-                        BaseDanmaku.TYPE_SCROLL_RL -> viewBinding.llScrollDanmu.requestFocus()
-                        BaseDanmaku.TYPE_FIX_TOP -> viewBinding.llTopDanmu.requestFocus()
-                        BaseDanmaku.TYPE_FIX_BOTTOM -> viewBinding.llBottomDanmu.requestFocus()
-                    }
-                }
+
+            // 当前类型开关
+            viewBinding.switchDanmuEnable.hasFocus() -> when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> focusCurrentModeTab()
                 KeyEvent.KEYCODE_DPAD_DOWN -> viewBinding.tvLineNoLimit.requestFocus()
             }
-        } else if (viewBinding.tvLineNoLimit.hasFocus()) {
-            when (keyCode) {
+
+            // 行数限制
+            viewBinding.tvLineNoLimit.hasFocus() -> when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP -> viewBinding.switchDanmuEnable.requestFocus()
                 KeyEvent.KEYCODE_DPAD_RIGHT -> viewBinding.etMaxLine.requestFocus()
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (settingMode == BaseDanmaku.TYPE_SCROLL_RL) {
+                    if (settingMode == DanmakuItemData.DANMAKU_MODE_ROLLING) {
                         viewBinding.tvScreenNoLimit.requestFocus()
                     } else {
-                        viewBinding.tvKeywordBlock.requestFocus()
+                        viewBinding.switchAllowOverlap.requestFocus()
                     }
                 }
             }
-        } else if (viewBinding.etMaxLine.hasFocus()) {
-            when (keyCode) {
-                KeyEvent.KEYCODE_DPAD_UP -> viewBinding.tvLineNoLimit.requestFocus()
+            viewBinding.etMaxLine.hasFocus() -> when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> viewBinding.switchDanmuEnable.requestFocus()
+                KeyEvent.KEYCODE_DPAD_LEFT -> viewBinding.tvLineNoLimit.requestFocus()
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (settingMode == BaseDanmaku.TYPE_SCROLL_RL) {
+                    if (settingMode == DanmakuItemData.DANMAKU_MODE_ROLLING) {
                         viewBinding.tvScreenNoLimit.requestFocus()
                     } else {
-                        viewBinding.tvKeywordBlock.requestFocus()
+                        viewBinding.switchAllowOverlap.requestFocus()
                     }
                 }
             }
-        } else if (viewBinding.tvScreenNoLimit.hasFocus()) {
-            when (keyCode) {
+
+            // 同屏数量限制
+            viewBinding.tvScreenNoLimit.hasFocus() -> when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP -> viewBinding.tvLineNoLimit.requestFocus()
-                KeyEvent.KEYCODE_DPAD_DOWN -> viewBinding.tvKeywordBlock.requestFocus()
                 KeyEvent.KEYCODE_DPAD_RIGHT -> viewBinding.tvScreenAutoLimit.requestFocus()
+                KeyEvent.KEYCODE_DPAD_DOWN -> viewBinding.switchAllowOverlap.requestFocus()
             }
-        } else if (viewBinding.tvScreenAutoLimit.hasFocus()) {
-            when (keyCode) {
+            viewBinding.tvScreenAutoLimit.hasFocus() -> when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP -> viewBinding.tvLineNoLimit.requestFocus()
-                KeyEvent.KEYCODE_DPAD_DOWN -> viewBinding.tvKeywordBlock.requestFocus()
                 KeyEvent.KEYCODE_DPAD_LEFT -> viewBinding.tvScreenNoLimit.requestFocus()
                 KeyEvent.KEYCODE_DPAD_RIGHT -> viewBinding.etScreenMaxNum.requestFocus()
+                KeyEvent.KEYCODE_DPAD_DOWN -> viewBinding.switchAllowOverlap.requestFocus()
             }
-        } else if (viewBinding.etScreenMaxNum.hasFocus()) {
-            when (keyCode) {
-                KeyEvent.KEYCODE_DPAD_UP -> viewBinding.tvScreenAutoLimit.requestFocus()
-                KeyEvent.KEYCODE_DPAD_DOWN -> viewBinding.tvKeywordBlock.requestFocus()
+            viewBinding.etScreenMaxNum.hasFocus() -> when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> viewBinding.tvLineNoLimit.requestFocus()
+                KeyEvent.KEYCODE_DPAD_LEFT -> viewBinding.tvScreenAutoLimit.requestFocus()
+                KeyEvent.KEYCODE_DPAD_DOWN -> viewBinding.switchAllowOverlap.requestFocus()
             }
-        } else {
-            viewBinding.llScrollDanmu.requestFocus()
+
+            // 渲染与过滤开关
+            viewBinding.switchAllowOverlap.hasFocus() -> when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (settingMode == DanmakuItemData.DANMAKU_MODE_ROLLING) {
+                        viewBinding.tvScreenNoLimit.requestFocus()
+                    } else {
+                        viewBinding.tvLineNoLimit.requestFocus()
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> viewBinding.switchMergeDuplicate.requestFocus()
+            }
+            viewBinding.switchMergeDuplicate.hasFocus() -> when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> viewBinding.switchAllowOverlap.requestFocus()
+                KeyEvent.KEYCODE_DPAD_DOWN -> viewBinding.switchBlockColorful.requestFocus()
+            }
+            viewBinding.switchBlockColorful.hasFocus() -> when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> viewBinding.switchMergeDuplicate.requestFocus()
+                KeyEvent.KEYCODE_DPAD_DOWN -> viewBinding.tvLanguageOrigin.requestFocus()
+            }
+
+            else -> viewBinding.llScrollDanmu.requestFocus()
         }
     }
 

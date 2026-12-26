@@ -162,6 +162,7 @@ class DanDanVideoPlayer(
     override fun setScreenScale(scaleType: VideoScreenScale) {
         mScreenScale = scaleType
         mRenderView?.setScaleType(mScreenScale)
+        mVideoController?.setSubtitleScreenScale(mScreenScale)
     }
 
     override fun setSpeed(speed: Float) {
@@ -241,6 +242,7 @@ class DanDanVideoPlayer(
 
             PlayerConstant.MEDIA_INFO_VIDEO_ROTATION_CHANGED -> {
                 mRenderView?.setVideoRotation(extra)
+                mVideoController?.setSubtitleVideoRotation(extra)
             }
 
             PlayerConstant.MEDIA_INFO_URL_EMPTY -> {
@@ -261,6 +263,9 @@ class DanDanVideoPlayer(
                 setPlayerEventListener(this@DanDanVideoPlayer)
                 initPlayer()
             }
+        mVideoController?.getAssSubtitleOverlayView()?.let {
+            mVideoPlayer.bindAssOverlay(it)
+        }
 
         //初始化渲染布局
         mRenderView?.apply {
@@ -359,6 +364,7 @@ class DanDanVideoPlayer(
                 release()
             }
             //释放播放器
+            mVideoPlayer.unbindAssOverlay()
             mVideoPlayer.release()
             //关闭常亮
             keepScreenOn = false

@@ -25,6 +25,8 @@
 -keep class dev.jdtech.mpv.MpvException { <init>(int, java.lang.String); }
 -keep class dev.jdtech.mpv.internal.ProtocolAdapter { *; }
 -keep class dev.jdtech.mpv.internal.StreamAdapter { *; }
--keepclassmembers class master.flame.danmaku.controller.DrawHandler {
-    private void initRenderingConfigs();
-}
+-keep class com.google.android.exoplayer2.ext.ffmpeg.** { *; }
+-keep class io.github.peerless2012.ass.** { *; }
+-keep class com.kuaishou.akdanmaku.** { *; }
+-keep class com.badlogic.ashley.** { *; }
+-keep class com.badlogic.gdx.** { *; }

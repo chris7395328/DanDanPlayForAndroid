@@ -20,7 +20,7 @@ class PlayerSettingFragment : PreferenceFragmentCompat() {
 
         val playerData = mapOf(
             Pair("IJK Player", PlayerType.TYPE_IJK_PLAYER.value.toString()),
-            Pair("EXO Player", PlayerType.TYPE_EXO_PLAYER.value.toString()),
+            Pair("EXO Player (Media3 + ASS)", PlayerType.TYPE_EXO_PLAYER.value.toString()),
             Pair("VLC Player", PlayerType.TYPE_VLC_PLAYER.value.toString()),
             Pair("MPV Player", PlayerType.TYPE_MPV_PLAYER.value.toString())
         )
