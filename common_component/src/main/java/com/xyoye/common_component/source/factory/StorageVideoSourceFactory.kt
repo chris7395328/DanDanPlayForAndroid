@@ -5,7 +5,7 @@ import com.xyoye.common_component.config.DanmuConfig
 import com.xyoye.common_component.config.SubtitleConfig
 import com.xyoye.common_component.source.media.StorageVideoSource
 import com.xyoye.common_component.storage.Storage
-import com.xyoye.common_component.storage.StorageSortOption
+import com.xyoye.common_component.utils.comparator.FileNameComparator
 import com.xyoye.common_component.storage.file.StorageFile
 import com.xyoye.data_component.bean.LocalDanmuBean
 
@@ -65,9 +65,26 @@ object StorageVideoSourceFactory {
     }
 
     private fun getVideoSources(storage: Storage): List<StorageFile> {
-        return storage.directoryFiles
+        return filterAndSortVideoSources(
+            files = storage.directoryFiles,
+            showHiddenFile = AppConfig.isShowHiddenFile()
+        )
+    }
+
+    internal fun filterAndSortVideoSources(
+        files: List<StorageFile>,
+        showHiddenFile: Boolean
+    ): List<StorageFile> {
+        return files
             .filter { it.isVideoFile() }
-            .filter { AppConfig.isShowHiddenFile() || !it.fileName().startsWith(".") }
-            .sortedWith(StorageSortOption.comparator(storage, storage.directory))
+            .filter { showHiddenFile || !it.fileName().startsWith(".") }
+            .sortedWith(
+                FileNameComparator(
+                    getName = { it.fileName() },
+                    isDirectory = { it.isDirectory() },
+                    asc = true,
+                    directoryFirst = true
+                )
+            )
     }
 }
