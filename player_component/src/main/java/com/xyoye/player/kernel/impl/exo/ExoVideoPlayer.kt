@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import android.view.Surface
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -23,6 +24,7 @@ import androidx.media3.common.util.Clock
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.RenderersFactory
@@ -55,6 +57,7 @@ import io.github.peerless2012.ass.media.type.AssRenderType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.util.Locale
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
@@ -97,6 +100,23 @@ internal object ExoDebugInfoFormatter {
             lower.contains("ffmpeg")
     }
 
+    fun formatStateLabel(
+        playbackState: Int,
+        isPreparing: Boolean,
+        isPlaying: Boolean,
+        hasError: Boolean
+    ): String {
+        return when {
+            hasError -> "ERR"
+            playbackState == Player.STATE_ENDED -> "END"
+            isPreparing -> "PREP"
+            playbackState == Player.STATE_BUFFERING -> "BUF"
+            playbackState == Player.STATE_READY && isPlaying -> "PLAY"
+            playbackState == Player.STATE_READY -> "PAUSE"
+            else -> "IDLE"
+        }
+    }
+
     fun formatCodecLabel(sampleMimeType: String?, codecs: String?, lumaBitdepth: Int): String {
         val mime = sampleMimeType?.lowercase(Locale.US).orEmpty()
         val codecLower = codecs?.lowercase(Locale.US).orEmpty()
@@ -136,7 +156,11 @@ internal object ExoDebugInfoFormatter {
         bufferAheadMs: Long,
         assWidth: Int,
         assHeight: Int,
-        fontCount: Int
+        fontCount: Int,
+        playbackStateLabel: String? = null,
+        rawVideoCodecs: String? = null,
+        videoFrameRate: Float = Format.NO_VALUE.toFloat(),
+        diagnosticNote: String? = null
     ): String {
         val hwSw = if (videoDecoderName.isNullOrBlank()) {
             "?"
@@ -145,11 +169,19 @@ internal object ExoDebugInfoFormatter {
         } else {
             "HW"
         }
+        val header = if (playbackStateLabel.isNullOrBlank()) "EXO" else "EXO [$playbackStateLabel]"
+        val codecPart = if (rawVideoCodecs.isNullOrBlank()) codecLabel else "$codecLabel($rawVideoCodecs)"
+        val fpsPart = if (videoFrameRate.isFinite() && videoFrameRate > 0f) {
+            String.format(Locale.US, "@%.0f", videoFrameRate)
+        } else {
+            ""
+        }
         val shortVideo = shortDecoderName(videoDecoderName)
         val shortAudio = shortDecoderName(audioDecoderName)
         val bufSec = String.format(Locale.US, "%.1f", bufferAheadMs.coerceAtLeast(0L) / 1000.0)
-        return "EXO | V:$codecLabel [$shortVideo $hwSw] ${videoWidth}x$videoHeight drop:$droppedFrames | " +
+        val line1 = "$header | V:$codecPart [$shortVideo $hwSw] ${videoWidth}x$videoHeight$fpsPart drop:$droppedFrames | " +
             "A:[$shortAudio] | Buf:${bufSec}s | ASS:${assWidth}x$assHeight f:$fontCount"
+        return if (diagnosticNote.isNullOrBlank()) line1 else "$line1\n诊断: $diagnosticNote"
     }
 }
 
@@ -187,14 +219,47 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
     private val assHandler = AssHandler(AssRenderType.OVERLAY_CANVAS, assConfig)
     private val assSubtitleParserFactory = AssSubtitleParserFactory(assHandler)
     private val assDialogueDispatcher = AssDialogueDispatcher(assHandler)
+    companion object {
+        private const val FIRST_FRAME_WATCHDOG_MS = 2_500L
+        private const val SEVERE_DROP_CHECK_WINDOW_MS = 8_000L
+        private const val HI10P_ERROR_MESSAGE =
+            "当前视频为 H.264 10-bit (Hi10P) 编码，安卓系统 MediaCodec 硬解/软解均不支持，请在播放器设置中切换为 MPV 内核播放"
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val loadedFontCount = AtomicInteger(0)
     private val totalDroppedFrames = AtomicLong(0L)
+    private val excludedVideoDecoders = CopyOnWriteArraySet<String>()
     @Volatile
     private var videoDecoderName: String? = null
     @Volatile
     private var audioDecoderName: String? = null
     @Volatile
     private var videoCodecLabel: String = "?"
+    @Volatile
+    private var rawVideoCodecs: String? = null
+    @Volatile
+    private var videoFrameRate: Float = Format.NO_VALUE.toFloat()
+    @Volatile
+    private var selectedVideoFormat: Format? = null
+    @Volatile
+    private var videoFormatSupportedBySelectedCodec = true
+    @Volatile
+    private var hasAttemptedSwFallback = false
+    @Volatile
+    private var hasRenderedFirstFrame = false
+    @Volatile
+    private var firstFrameReadyElapsedMs = 0L
+    @Volatile
+    private var videoDiagnosticNote: String? = null
+    @Volatile
+    private var lastErrorSummary: String? = null
+    private var isWatchdogScheduled = false
+
+    private val firstFrameWatchdogRunnable = Runnable {
+        isWatchdogScheduled = false
+        handleFirstFrameTimeout()
+    }
 
     private val assExtractorsFactory = DefaultExtractorsFactory()
         .withNonBlockingAssMkvSupport(
@@ -220,7 +285,8 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
             isAssActiveProvider = { isAssTrackActive },
             onAssTimeUpdate = { mediaTimeUs, force ->
                 mAssOverlayView?.requestRender(mediaTimeUs, force)
-            }
+            },
+            excludedVideoDecodersProvider = { excludedVideoDecoders.toSet() }
         )
     }
     private val mTrackSelector: DefaultTrackSelector by lazy { DefaultTrackSelector(mContext) }
@@ -264,6 +330,10 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
             initializationDurationMs: Long
         ) {
             videoDecoderName = decoderName
+            selectedVideoFormat?.let { fmt ->
+                videoFormatSupportedBySelectedCodec =
+                    ExoCodecCapabilityHelper.isFormatSupportedByCodec(fmt, decoderName)
+            }
         }
 
         override fun onAudioDecoderInitialized(
@@ -280,11 +350,25 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
             format: Format,
             decoderReuseEvaluation: DecoderReuseEvaluation?
         ) {
-            videoCodecLabel = ExoDebugInfoFormatter.formatCodecLabel(
-                sampleMimeType = format.sampleMimeType,
-                codecs = format.codecs,
-                lumaBitdepth = format.colorInfo?.lumaBitdepth ?: Format.NO_VALUE
-            )
+            updateVideoFormatMetadata(format)
+        }
+
+        override fun onVideoCodecError(
+            eventTime: AnalyticsListener.EventTime,
+            videoCodecError: Exception
+        ) {
+            val summary = "${videoCodecError.javaClass.simpleName}: ${videoCodecError.message.orEmpty()}".trim()
+            videoDiagnosticNote = summary.take(96)
+        }
+
+        override fun onAudioCodecError(
+            eventTime: AnalyticsListener.EventTime,
+            audioCodecError: Exception
+        ) {
+            val summary = "A:${audioCodecError.javaClass.simpleName}".trim()
+            if (videoDiagnosticNote.isNullOrBlank()) {
+                videoDiagnosticNote = summary
+            }
         }
 
         override fun onDroppedVideoFrames(
@@ -293,7 +377,29 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
             elapsedMs: Long
         ) {
             if (droppedFrames > 0) {
-                totalDroppedFrames.addAndGet(droppedFrames.toLong())
+                val totalDropped = totalDroppedFrames.addAndGet(droppedFrames.toLong())
+                val elapsedSinceReady = if (firstFrameReadyElapsedMs > 0L) {
+                    SystemClock.elapsedRealtime() - firstFrameReadyElapsedMs
+                } else {
+                    0L
+                }
+                if (!hasAttemptedSwFallback &&
+                    elapsedSinceReady in 1L..SEVERE_DROP_CHECK_WINDOW_MS &&
+                    this@ExoVideoPlayer::exoplayer.isInitialized
+                ) {
+                    val isHw = videoDecoderName != null &&
+                        !ExoDebugInfoFormatter.isSoftwareDecoder(videoDecoderName)
+                    val rendered = exoplayer.videoDecoderCounters?.renderedOutputBufferCount?.toLong() ?: 0L
+                    if (ExoCodecCapabilityHelper.shouldFallbackOnSevereFrameDrops(
+                            isHardwareDecoder = isHw,
+                            formatSupportedByCodec = videoFormatSupportedBySelectedCodec,
+                            renderedFrames = rendered,
+                            droppedFrames = totalDropped
+                        )
+                    ) {
+                        fallbackToSoftwareVideoDecoder("硬解严重丢帧")
+                    }
+                }
             }
         }
     }
@@ -353,11 +459,7 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
         mDataSourceHeaders = headers
         mExternalSubtitles.clear()
         pendingSelectExternalId = null
-        loadedFontCount.set(0)
-        totalDroppedFrames.set(0L)
-        videoDecoderName = null
-        audioDecoderName = null
-        videoCodecLabel = "?"
+        resetDiagnosticAndFallbackState()
         assDialogueDispatcher.invalidatePending()
         mMediaSource = buildMediaSource(path, headers)
     }
@@ -390,7 +492,9 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
         }
 
         mIsPreparing = true
-        mMediaSource.addEventListener(Handler(Looper.getMainLooper()), mMediaSourceEventListener)
+        hasRenderedFirstFrame = false
+        cancelFirstFrameWatchdog()
+        mMediaSource.addEventListener(mainHandler, mMediaSourceEventListener)
         exoplayer.setMediaSource(mMediaSource)
         exoplayer.prepare()
     }
@@ -404,21 +508,19 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
     }
 
     override fun stop() {
+        cancelFirstFrameWatchdog()
         exoplayer.stop()
     }
 
     override fun reset() {
+        cancelFirstFrameWatchdog()
         assDialogueDispatcher.invalidatePending()
         exoplayer.stop()
         exoplayer.clearMediaItems()
         exoplayer.setVideoSurface(null)
         mExternalSubtitles.clear()
         pendingSelectExternalId = null
-        loadedFontCount.set(0)
-        totalDroppedFrames.set(0L)
-        videoDecoderName = null
-        audioDecoderName = null
-        videoCodecLabel = "?"
+        resetDiagnosticAndFallbackState()
         isAssTrackActive = false
         mAssOverlayView?.clearFrame()
         mAssOverlayView?.setAssActive(false)
@@ -427,6 +529,7 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
     }
 
     override fun release() {
+        cancelFirstFrameWatchdog()
         unbindAssOverlay()
         mExternalSubtitles.clear()
         pendingSelectExternalId = null
@@ -441,6 +544,25 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
             playerRef?.release()
             assHandler.release()
         }
+    }
+
+    private fun resetDiagnosticAndFallbackState() {
+        cancelFirstFrameWatchdog()
+        loadedFontCount.set(0)
+        totalDroppedFrames.set(0L)
+        excludedVideoDecoders.clear()
+        videoDecoderName = null
+        audioDecoderName = null
+        videoCodecLabel = "?"
+        rawVideoCodecs = null
+        videoFrameRate = Format.NO_VALUE.toFloat()
+        selectedVideoFormat = null
+        videoFormatSupportedBySelectedCodec = true
+        hasAttemptedSwFallback = false
+        hasRenderedFirstFrame = false
+        firstFrameReadyElapsedMs = 0L
+        videoDiagnosticNote = null
+        lastErrorSummary = null
     }
 
     override fun seekTo(timeMs: Long) {
@@ -513,19 +635,38 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
             return null
         }
         val videoSize = exoplayer.videoSize
+        val fmt = selectedVideoFormat
+        val displayW = if (videoSize.width > 0) videoSize.width else (fmt?.width?.takeIf { it > 0 } ?: 0)
+        val displayH = if (videoSize.height > 0) videoSize.height else (fmt?.height?.takeIf { it > 0 } ?: 0)
         val bufferAheadMs = (exoplayer.bufferedPosition - exoplayer.contentPosition).coerceAtLeast(0L)
         val (assW, assH) = mAssOverlayView?.getRenderSize() ?: (0 to 0)
+        val stateLabel = ExoDebugInfoFormatter.formatStateLabel(
+            playbackState = exoplayer.playbackState,
+            isPreparing = mIsPreparing,
+            isPlaying = exoplayer.isPlaying,
+            hasError = lastErrorSummary != null || exoplayer.playerError != null
+        )
+        val note = when {
+            !lastErrorSummary.isNullOrBlank() && !videoDiagnosticNote.isNullOrBlank() ->
+                "$videoDiagnosticNote | $lastErrorSummary"
+            !lastErrorSummary.isNullOrBlank() -> lastErrorSummary
+            else -> videoDiagnosticNote
+        }
         return ExoDebugInfoFormatter.format(
             codecLabel = videoCodecLabel,
             videoDecoderName = videoDecoderName,
-            videoWidth = videoSize.width,
-            videoHeight = videoSize.height,
+            videoWidth = displayW,
+            videoHeight = displayH,
             droppedFrames = totalDroppedFrames.get(),
             audioDecoderName = audioDecoderName,
             bufferAheadMs = bufferAheadMs,
             assWidth = assW,
             assHeight = assH,
-            fontCount = loadedFontCount.get()
+            fontCount = loadedFontCount.get(),
+            playbackStateLabel = stateLabel,
+            rawVideoCodecs = rawVideoCodecs,
+            videoFrameRate = videoFrameRate,
+            diagnosticNote = note
         )
     }
 
@@ -650,13 +791,38 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
     }
 
     override fun onRenderedFirstFrame() {
-        mIsPreparing = false
-        dispatchPlaybackState(exoplayer)
+        hasRenderedFirstFrame = true
+        if (firstFrameReadyElapsedMs == 0L) {
+            firstFrameReadyElapsedMs = SystemClock.elapsedRealtime()
+        }
+        cancelFirstFrameWatchdog()
+        if (mIsPreparing) {
+            finishPreparingAndDispatch()
+        } else {
+            dispatchPlaybackState(exoplayer)
+        }
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
-        // 首次播放由首帧回调结束准备状态，避免准备阶段提前驱动控制组件
         if (mIsPreparing) {
+            if (player.playbackState == Player.STATE_ENDED) {
+                cancelFirstFrameWatchdog()
+                mIsPreparing = false
+                mPlayerEventListener.onCompletion()
+                return
+            }
+            if (player.playbackState == Player.STATE_READY) {
+                if (!hasSelectedVideoTrack(player.currentTracks)) {
+                    cancelFirstFrameWatchdog()
+                    finishPreparingAndDispatch()
+                } else if (player.playWhenReady) {
+                    scheduleFirstFrameWatchdog()
+                } else {
+                    cancelFirstFrameWatchdog()
+                }
+            } else {
+                cancelFirstFrameWatchdog()
+            }
             return
         }
 
@@ -681,6 +847,11 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
 
     override fun onTracksChanged(tracks: Tracks) {
         subtitleType = SubtitleType.UN_KNOW
+
+        // Capture selected video track format early so debug HUD and Hi10P checks work before first frame.
+        findSelectedVideoFormat(tracks)?.let { fmt ->
+            updateVideoFormatMetadata(fmt)
+        }
 
         // If an external subtitle was just added, auto-select it once Media3 exposes the track.
         val pendingId = pendingSelectExternalId
@@ -732,6 +903,165 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
         }
     }
 
+    private fun updateVideoFormatMetadata(format: Format) {
+        selectedVideoFormat = format
+        rawVideoCodecs = format.codecs
+        videoFrameRate = format.frameRate
+        videoCodecLabel = ExoDebugInfoFormatter.formatCodecLabel(
+            sampleMimeType = format.sampleMimeType,
+            codecs = format.codecs,
+            lumaBitdepth = format.colorInfo?.lumaBitdepth ?: Format.NO_VALUE
+        )
+        videoDecoderName?.let { dec ->
+            videoFormatSupportedBySelectedCodec =
+                ExoCodecCapabilityHelper.isFormatSupportedByCodec(format, dec)
+        }
+    }
+
+    private fun findSelectedVideoFormat(tracks: Tracks): Format? {
+        for (group in tracks.groups) {
+            if (group.type == C.TRACK_TYPE_VIDEO && group.isSelected) {
+                for (index in 0 until group.length) {
+                    if (group.isTrackSelected(index)) {
+                        return group.getTrackFormat(index)
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun hasSelectedVideoTrack(tracks: Tracks): Boolean {
+        return findSelectedVideoFormat(tracks) != null
+    }
+
+    private fun isCurrentVideoUnsupportedHi10P(): Boolean {
+        val fmt = selectedVideoFormat ?: return false
+        val lumaBitdepth = fmt.colorInfo?.lumaBitdepth ?: Format.NO_VALUE
+        val isTenBitAvc = ExoCodecCapabilityHelper.isUnsupportedTenBitAvcProfile(
+            sampleMimeType = fmt.sampleMimeType,
+            codecs = fmt.codecs,
+            lumaBitdepth = lumaBitdepth
+        )
+        return isTenBitAvc && !ExoCodecCapabilityHelper.hasAnyFunctionallySupportingDecoder(fmt)
+    }
+
+    private fun isVideoDecodingFailure(error: PlaybackException): Boolean {
+        val isDecoderError = error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ||
+            error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+        if (!isDecoderError) {
+            return false
+        }
+        if (error is ExoPlaybackException) {
+            val formatMime = error.rendererFormat?.sampleMimeType
+            if (formatMime != null) {
+                return MimeTypes.isVideo(formatMime)
+            }
+            if (error.rendererName?.contains("Video", ignoreCase = true) == true) {
+                return true
+            }
+            if (error.rendererFormatSupport != C.FORMAT_HANDLED && error.rendererFormat == null) {
+                return false
+            }
+        }
+        val msg = error.message.orEmpty()
+        return msg.contains("video", ignoreCase = true) ||
+            msg.contains("avc", ignoreCase = true) ||
+            msg.contains("hevc", ignoreCase = true) ||
+            msg.contains("vp9", ignoreCase = true) ||
+            msg.contains("av1", ignoreCase = true)
+    }
+
+    private fun scheduleFirstFrameWatchdog() {
+        if (isWatchdogScheduled || hasRenderedFirstFrame) {
+            return
+        }
+        isWatchdogScheduled = true
+        mainHandler.postDelayed(firstFrameWatchdogRunnable, FIRST_FRAME_WATCHDOG_MS)
+    }
+
+    private fun cancelFirstFrameWatchdog() {
+        if (isWatchdogScheduled) {
+            isWatchdogScheduled = false
+        }
+        mainHandler.removeCallbacks(firstFrameWatchdogRunnable)
+    }
+
+    private fun handleFirstFrameTimeout() {
+        if (!mIsPreparing || hasRenderedFirstFrame || !this::exoplayer.isInitialized) {
+            return
+        }
+        if (exoplayer.playbackState != Player.STATE_READY || !exoplayer.playWhenReady) {
+            return
+        }
+        if (isCurrentVideoUnsupportedHi10P()) {
+            lastErrorSummary = "H.264 10-bit (Hi10P) 系统 MediaCodec 不支持"
+            mIsPreparing = false
+            exoplayer.stop()
+            mPlayerEventListener.onError(IllegalStateException(HI10P_ERROR_MESSAGE))
+            return
+        }
+        val currentDec = videoDecoderName
+        val isHwOrUninit = currentDec == null || !ExoDebugInfoFormatter.isSoftwareDecoder(currentDec)
+        if (isHwOrUninit && fallbackToSoftwareVideoDecoder("首帧超时")) {
+            return
+        }
+        finishPreparingAndDispatch()
+    }
+
+    private fun finishPreparingAndDispatch() {
+        if (!mIsPreparing) {
+            return
+        }
+        mIsPreparing = false
+        mPlayerEventListener.onPrepared()
+        if (this::exoplayer.isInitialized) {
+            dispatchPlaybackState(exoplayer)
+        }
+    }
+
+    private fun fallbackToSoftwareVideoDecoder(reason: String): Boolean {
+        if (hasAttemptedSwFallback || !this::exoplayer.isInitialized || !this::mMediaSource.isInitialized) {
+            return false
+        }
+        val videoMime = selectedVideoFormat?.sampleMimeType ?: MimeTypes.VIDEO_H264
+        val currentDec = videoDecoderName
+        if (currentDec != null && !ExoDebugInfoFormatter.isSoftwareDecoder(currentDec)) {
+            excludedVideoDecoders.add(currentDec.lowercase(Locale.US))
+        } else {
+            ExoCodecCapabilityHelper.getHardwareDecoderNames(videoMime).forEach { hwName ->
+                excludedVideoDecoders.add(hwName.lowercase(Locale.US))
+            }
+        }
+        if (!ExoCodecCapabilityHelper.hasSoftwareDecoderCandidate(videoMime, excludedVideoDecoders)) {
+            return false
+        }
+
+        hasAttemptedSwFallback = true
+        videoDiagnosticNote = "$reason->已切软解"
+        cancelFirstFrameWatchdog()
+        val savedPosition = exoplayer.currentPosition.coerceAtLeast(0L)
+        val wasPlayWhenReady = exoplayer.playWhenReady
+        videoDecoderName = null
+        hasRenderedFirstFrame = false
+        firstFrameReadyElapsedMs = 0L
+        totalDroppedFrames.set(0L)
+        playbackStateMapper.reset()
+        mIsPreparing = true
+
+        exoplayer.stop()
+        exoplayer.setMediaSource(mMediaSource, if (savedPosition > 0L) savedPosition else C.TIME_UNSET)
+        exoplayer.prepare()
+        if (this::mSpeedPlaybackParameters.isInitialized) {
+            exoplayer.playbackParameters = mSpeedPlaybackParameters
+        }
+        exoplayer.playWhenReady = wasPlayWhenReady
+        return true
+    }
+
     private fun findTrackByFormatId(
         tracks: Tracks,
         trackType: Int,
@@ -751,6 +1081,20 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
 
     override fun onPlayerError(error: PlaybackException) {
         super.onPlayerError(error)
+        cancelFirstFrameWatchdog()
+        lastErrorSummary = "${error.errorCodeName}: ${error.cause?.javaClass?.simpleName ?: error.message.orEmpty()}".take(120)
+        if (isVideoDecodingFailure(error)) {
+            if (isCurrentVideoUnsupportedHi10P()) {
+                lastErrorSummary = "H.264 10-bit (Hi10P) 系统 MediaCodec 不支持"
+                mIsPreparing = false
+                mPlayerEventListener.onError(IllegalStateException(HI10P_ERROR_MESSAGE, error))
+                return
+            }
+            if (!hasAttemptedSwFallback && fallbackToSoftwareVideoDecoder("硬解报错")) {
+                return
+            }
+        }
+        mIsPreparing = false
         mPlayerEventListener.onError(error)
     }
 
@@ -817,9 +1161,6 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
                 retryCount: Int
             ) {
                 super.onLoadStarted(windowIndex, mediaPeriodId, loadEventInfo, mediaLoadData, retryCount)
-                if (mIsPreparing) {
-                    mPlayerEventListener.onPrepared()
-                }
             }
         }
         exoplayer.addListener(this)

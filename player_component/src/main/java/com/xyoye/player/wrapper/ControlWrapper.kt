@@ -349,6 +349,10 @@ class ControlWrapper(
         mDanmuController.seekTo(getCurrentPosition(), isPlaying())
     }
 
+    override fun updateDanmuDebug() {
+        mDanmuController.updateDanmuDebug()
+    }
+
     /**
      * ------------------Subtitle Controller----------------------
      */

@@ -1,13 +1,10 @@
 package com.xyoye.player.controller.danmu
 
 import android.content.Context
-import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Point
 import android.os.Build
 import android.os.Process
 import android.os.SystemClock
-import android.text.TextPaint
 import android.util.AttributeSet
 import android.view.View
 import android.widget.FrameLayout
@@ -40,8 +37,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.ArrayDeque
-import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
@@ -57,17 +52,16 @@ class DanmuView(
 ) : FrameLayout(context, attrs, defStyleAttr), InterControllerView {
 
     companion object {
-        private const val MAX_FPS_SAMPLES = 60
         private const val INVALID_VALUE = -1L
         private const val SELF_SENT_ID_BASE = 1_000_000_000L
-        private const val CACHE_POOL_32BIT_BYTES = 16 * 1024 * 1024
-        private const val CACHE_POOL_64BIT_BYTES = 32 * 1024 * 1024
-        private const val PRE_CACHE_TIME_MS = 1_500L
+        private const val PRE_CACHE_TIME_MS = 2_500L
     }
 
     private lateinit var mControlWrapper: ControlWrapper
 
     private val akDanmakuView = AkDanmakuView(context)
+    private val debugHudView = DanmuDebugHudView(context)
+    private val mSmoothnessEnhancer = AkDanmakuSmoothnessEnhancer()
     private val mRenderer = DanDanAkRenderer()
     private val mTypeAndColorFilter = AkTypeAndColorFilter()
     private val mKeywordAndRegexFilter = AkKeywordAndRegexFilter()
@@ -100,26 +94,39 @@ class DanmuView(
     private var mLastSyncElapsedMs = 0L
     private var mWasBuffering = false
 
-    // 真实墙钟 FPS 调试叠加
-    private var mShowRealFps = false
-    private val mRealDrawTimesNanos = ArrayDeque<Long>(MAX_FPS_SAMPLES)
-    private val mFpsPaint = TextPaint().apply {
-        color = Color.WHITE
-        textSize = 12f * resources.displayMetrics.scaledDensity
-        isAntiAlias = true
-        setShadowLayer(3f, 1f, 1f, Color.BLACK)
-    }
-
     init {
         val is64Bit = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && Process.is64Bit()
-        DanmakuConfig.CACHE_POOL_MAX_MEMORY_SIZE = if (is64Bit) {
-            CACHE_POOL_64BIT_BYTES
-        } else {
-            CACHE_POOL_32BIT_BYTES
-        }
+        DanmakuConfig.CACHE_POOL_MAX_MEMORY_SIZE = AkDanmakuSmoothnessEnhancer.computeCachePoolBytes(
+            is64Bit = is64Bit,
+            maxHeapBytes = Runtime.getRuntime().maxMemory()
+        )
 
-        setWillNotDraw(false)
         addView(akDanmakuView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(debugHudView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+
+        debugHudView.bindProviders(
+            snapshotProvider = {
+                val player = mDanmakuPlayer
+                val hit = player?.cacheHit
+                val playing = mDanmuLoaded && this::mControlWrapper.isInitialized && mControlWrapper.isPlaying()
+                val playbackInfo = if (this::mControlWrapper.isInitialized) {
+                    mControlWrapper.getPlaybackDebugInfo()
+                } else {
+                    null
+                }
+                DanmuDebugSnapshot(
+                    loaded = mDanmuLoaded,
+                    visible = mTrackSelected && mIsDanmuVisible,
+                    playing = playing,
+                    timeSec = (player?.getCurrentTimeMs() ?: 0L) / 1000L,
+                    cacheHitNum = hit?.num ?: 0,
+                    cacheHitDen = hit?.den ?: 0,
+                    playbackInfo = playbackInfo
+                )
+            },
+            frameSignatureProvider = { mSmoothnessEnhancer.getFrameSignature() },
+            isDanmuActiveProvider = { mDanmuLoaded && mTrackSelected && mIsDanmuVisible }
+        )
 
         akDanmakuView.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             val newW = right - left
@@ -162,7 +169,7 @@ class DanmuView(
             }
         }
 
-        mShowRealFps = DanmuConfig.isDanmuDebug()
+        debugHudView.setDebugEnabled(DanmuConfig.isDanmuDebug())
         syncAllSettingsToEngine()
     }
 
@@ -241,6 +248,7 @@ class DanmuView(
                     mWasBuffering = false
                     if (playState == PlayState.STATE_PLAYING || (this::mControlWrapper.isInitialized && mControlWrapper.isPlaying())) {
                         mDanmakuPlayer?.start()
+                        mSmoothnessEnhancer.onStart()
                     }
                 }
             }
@@ -249,6 +257,7 @@ class DanmuView(
                 mWasBuffering = true
                 if (mDanmuLoaded) {
                     mDanmakuPlayer?.pause()
+                    mSmoothnessEnhancer.onPause()
                 }
             }
 
@@ -257,6 +266,7 @@ class DanmuView(
             PlayState.STATE_PAUSED -> {
                 if (mDanmuLoaded) {
                     mDanmakuPlayer?.pause()
+                    mSmoothnessEnhancer.onPause()
                 }
             }
 
@@ -266,9 +276,6 @@ class DanmuView(
     }
 
     override fun onProgressChanged(duration: Long, position: Long) {
-        if (mShowRealFps && !mDanmuLoaded) {
-            invalidate()
-        }
         if (!mDanmuLoaded || !this::mControlWrapper.isInitialized || !mControlWrapper.isPlaying()) {
             return
         }
@@ -282,6 +289,7 @@ class DanmuView(
             mDuplicateMergeFilter.reset()
             mDensityAndLineFilter.reset()
             player.seekTo(targetMs)
+            mSmoothnessEnhancer.requestSingleFrame()
         }
     }
 
@@ -298,6 +306,22 @@ class DanmuView(
         updateDanmuStrokeAndShadow()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (mDanmuLoaded && this::mControlWrapper.isInitialized && mControlWrapper.isPlaying()) {
+            mSmoothnessEnhancer.onStart()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        mSmoothnessEnhancer.onPause()
+        super.onDetachedFromWindow()
+    }
+
+    fun updateDanmuDebug() {
+        debugHudView.setDebugEnabled(DanmuConfig.isDanmuDebug())
+    }
+
     fun release() {
         mLoadGeneration.incrementAndGet()
         mLoadJob?.cancel()
@@ -305,7 +329,8 @@ class DanmuView(
         mPlaybackSpeed = PlayerInitializer.Player.videoSpeed.takeIf { it.isFinite() && it > 0f } ?: 1f
         mLastSyncElapsedMs = 0L
         mWasBuffering = false
-        mRealDrawTimesNanos.clear()
+        debugHudView.resetFrameStats()
+        mSmoothnessEnhancer.onRelease()
         mAddedTrack = null
         mDanmuLoaded = false
         mSeekPosition = INVALID_VALUE
@@ -331,8 +356,10 @@ class DanmuView(
             mDanmakuPlayer?.seekTo(target)
             if (isPlaying) {
                 mDanmakuPlayer?.start()
+                mSmoothnessEnhancer.onStart()
             } else {
                 mDanmakuPlayer?.pause()
+                mSmoothnessEnhancer.onPause()
             }
         } else {
             mSeekPosition = target
@@ -345,6 +372,7 @@ class DanmuView(
             mDuplicateMergeFilter.reset()
             mDensityAndLineFilter.reset()
             mDanmakuPlayer?.seekTo(mSeekPosition)
+            mSmoothnessEnhancer.requestSingleFrame()
             mSeekPosition = INVALID_VALUE
         }
     }
@@ -358,7 +386,7 @@ class DanmuView(
 
         release()
         mAddedTrack = track
-        mShowRealFps = DanmuConfig.isDanmuDebug()
+        debugHudView.setDebugEnabled(DanmuConfig.isDanmuDebug())
         val generation = mLoadGeneration.incrementAndGet()
 
         mLoadJob = mScope.launch {
@@ -395,10 +423,12 @@ class DanmuView(
         val player = DanmakuPlayer(mRenderer)
         mDanmakuPlayer = player
         player.bindView(akDanmakuView)
+        mSmoothnessEnhancer.attach(player, akDanmakuView)
         player.updateData(items)
         // Pass a defensive copy so AkDanmaku's in-place viewport mutations cannot corrupt mDanmakuConfig.
         player.start(mDanmakuConfig.copy())
         mDanmuLoaded = true
+        debugHudView.resetFrameStats()
 
         val clockSpeed = DanmuSyncHelper.resolveClockSpeed(PlayerInitializer.playerType, mPlaybackSpeed)
         player.updatePlaySpeed(clockSpeed)
@@ -423,9 +453,14 @@ class DanmuView(
                 mDensityAndLineFilter.reset()
                 player.seekTo(target)
             }
-            if (!mControlWrapper.isPlaying()) {
+            if (mControlWrapper.isPlaying()) {
+                mSmoothnessEnhancer.onStart()
+            } else {
                 player.pause()
+                mSmoothnessEnhancer.onPause()
             }
+        } else {
+            mSmoothnessEnhancer.onStart()
         }
     }
 
@@ -452,6 +487,7 @@ class DanmuView(
         mDanmakuConfig = next
         // Pass a defensive copy so AkDanmaku's in-place viewport mutations cannot corrupt mDanmakuConfig.
         mDanmakuPlayer?.updateConfig(next.copy())
+        mSmoothnessEnhancer.requestSingleFrame()
     }
 
     private fun resolveEffectiveScreenPart(): Float {
@@ -822,33 +858,6 @@ class DanmuView(
             config.copy(dataFilter = mDataFilters).apply {
                 updateFilter()
                 updateLayout()
-            }
-        }
-    }
-
-    override fun dispatchDraw(canvas: Canvas) {
-        super.dispatchDraw(canvas)
-        if (mShowRealFps) {
-            val density = resources.displayMetrics.density
-            val x = 12f * density
-            var y = height - 16f * density
-            if (mIsDanmuVisible && mDanmuLoaded) {
-                val nowNanos = SystemClock.elapsedRealtimeNanos()
-                mRealDrawTimesNanos.addLast(nowNanos)
-                while (mRealDrawTimesNanos.size > MAX_FPS_SAMPLES) {
-                    mRealDrawTimesNanos.removeFirst()
-                }
-                val fps = DisplayRefreshRateHelper.computeWallClockFps(mRealDrawTimesNanos)
-                val timeSec = (mDanmakuPlayer?.getCurrentTimeMs() ?: 0L) / 1000L
-                val text = String.format(Locale.getDefault(), "fps %.1f | %ds", fps, timeSec)
-                canvas.drawText(text, x, y, mFpsPaint)
-                y -= 16f * density
-            }
-            if (this::mControlWrapper.isInitialized) {
-                val debugInfo = mControlWrapper.getPlaybackDebugInfo()
-                if (!debugInfo.isNullOrEmpty()) {
-                    canvas.drawText(debugInfo, x, y, mFpsPaint)
-                }
             }
         }
     }

@@ -59,10 +59,11 @@ class AssOffsetRenderersFactory(
     private val assHandler: AssHandler,
     private val subtitleOffsetUsProvider: () -> Long,
     private val isAssActiveProvider: () -> Boolean = { true },
-    private val onAssTimeUpdate: ((mediaTimeUs: Long, force: Boolean) -> Unit)? = null
+    private val onAssTimeUpdate: ((mediaTimeUs: Long, force: Boolean) -> Unit)? = null,
+    excludedVideoDecodersProvider: () -> Set<String> = { emptySet() }
 ) : RenderersFactory {
 
-    private val delegate = FfmpegRenderersFactory(context)
+    private val delegate = FfmpegRenderersFactory(context, excludedVideoDecodersProvider)
 
     override fun createRenderers(
         eventHandler: Handler,

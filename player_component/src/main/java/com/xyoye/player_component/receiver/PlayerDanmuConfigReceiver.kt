@@ -159,6 +159,11 @@ class PlayerDanmuConfigReceiver(
                 DanmuConfig.putDanmuLanguage(value)
                 PlayerInitializer.Danmu.language = DanmakuLanguage.formValue(value)
             }
+            "danmuDebug", "danmu_debug" -> {
+                val value = valueStr.toBoolean()
+                DanmuConfig.putDanmuDebug(value)
+                videoController.getDanmuController().updateDanmuDebug()
+            }
         }
     }
 }

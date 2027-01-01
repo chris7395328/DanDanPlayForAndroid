@@ -154,6 +154,7 @@ class PlayerActivity : BaseActivity<PlayerViewModel, ActivityPlayerBinding>(),
 
         exitPopupMode()
         DisplayRefreshRateHelper.applyHighRefreshRate(this)
+        videoController.getDanmuController().updateDanmuDebug()
         danDanPlayer.onHostResume()
     }
 

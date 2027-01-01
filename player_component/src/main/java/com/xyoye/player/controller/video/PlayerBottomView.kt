@@ -37,6 +37,7 @@ class PlayerBottomView(
 ) : LinearLayout(context, attrs, defStyleAttr), InterControllerView, OnSeekBarChangeListener {
 
     private var mIsDragging = false
+    private var mIsControllerVisible = false
     private lateinit var mControlWrapper: ControlWrapper
 
     private var sendDanmuBlock: ((SendDanmuBean) -> Unit)? = null
@@ -116,8 +117,12 @@ class PlayerBottomView(
     override fun getView() = this
 
     override fun onVisibilityChanged(isVisible: Boolean) {
+        mIsControllerVisible = isVisible
         if (isVisible) {
             updateVideoSpeed()
+            if (this::mControlWrapper.isInitialized) {
+                updateProgressViews(mControlWrapper.getDuration(), mControlWrapper.getCurrentPosition())
+            }
             ViewCompat.animate(viewBinding.playerBottomLl).translationY(0f).setDuration(300).start()
         } else {
             val height = viewBinding.playerBottomLl.height.toFloat()
@@ -172,25 +177,40 @@ class PlayerBottomView(
     }
 
     override fun onProgressChanged(duration: Long, position: Long) {
-        if (mIsDragging)
+        if (mIsDragging || !mIsControllerVisible)
             return
 
+        updateProgressViews(duration, position)
+    }
+
+    private fun updateProgressViews(duration: Long, position: Long) {
         if (duration > 0) {
-            viewBinding.playSeekBar.isEnabled = true
-            viewBinding.playSeekBar.progress =
-                (position.toFloat() / duration * viewBinding.playSeekBar.max).toInt()
-        } else {
+            if (!viewBinding.playSeekBar.isEnabled) {
+                viewBinding.playSeekBar.isEnabled = true
+            }
+            val nextProgress = (position.toFloat() / duration * viewBinding.playSeekBar.max).toInt()
+            if (viewBinding.playSeekBar.progress != nextProgress) {
+                viewBinding.playSeekBar.progress = nextProgress
+            }
+        } else if (viewBinding.playSeekBar.isEnabled) {
             viewBinding.playSeekBar.isEnabled = false
         }
 
         var bufferedPercent = mControlWrapper.getBufferedPercentage()
         if (bufferedPercent > 95)
             bufferedPercent = 100
-        viewBinding.playSeekBar.secondaryProgress = bufferedPercent
+        if (viewBinding.playSeekBar.secondaryProgress != bufferedPercent) {
+            viewBinding.playSeekBar.secondaryProgress = bufferedPercent
+        }
 
-        viewBinding.durationTv.text = formatDuration(duration)
-        viewBinding.currentPositionTv.text =
-            formatDuration(position)
+        val durationText = formatDuration(duration)
+        if (viewBinding.durationTv.text.toString() != durationText) {
+            viewBinding.durationTv.text = durationText
+        }
+        val positionText = formatDuration(position)
+        if (viewBinding.currentPositionTv.text.toString() != positionText) {
+            viewBinding.currentPositionTv.text = positionText
+        }
     }
 
     override fun onLockStateChanged(isLocked: Boolean) {

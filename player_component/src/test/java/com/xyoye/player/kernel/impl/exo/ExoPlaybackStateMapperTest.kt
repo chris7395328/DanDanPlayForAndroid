@@ -470,4 +470,135 @@ class ExoPlaybackStateMapperTest {
         org.junit.Assert.assertNotNull(clazz.getDeclaredField("sentSeekMap"))
         org.junit.Assert.assertNotNull(clazz.getDeclaredField("haveOutputSample"))
     }
+
+    @Test
+    fun exoCodecCapabilityHelperDetectsHi10pFiltersDecodersAndChecksSevereDrops() {
+        org.junit.Assert.assertTrue(
+            ExoCodecCapabilityHelper.isUnsupportedTenBitAvcProfile("video/avc", "avc1.6E0028", 8)
+        )
+        org.junit.Assert.assertTrue(
+            ExoCodecCapabilityHelper.isUnsupportedTenBitAvcProfile("video/avc", "avc1.7A0028", 8)
+        )
+        org.junit.Assert.assertTrue(
+            ExoCodecCapabilityHelper.isUnsupportedTenBitAvcProfile("video/avc", "avc1.F40033", 8)
+        )
+        org.junit.Assert.assertTrue(
+            ExoCodecCapabilityHelper.isUnsupportedTenBitAvcProfile("video/avc", "avc3.110.40", 8)
+        )
+        org.junit.Assert.assertTrue(
+            ExoCodecCapabilityHelper.isUnsupportedTenBitAvcProfile("video/avc", "avc1.640033", 10)
+        )
+        org.junit.Assert.assertFalse(
+            ExoCodecCapabilityHelper.isUnsupportedTenBitAvcProfile("video/avc", "avc1.640033", 8)
+        )
+        org.junit.Assert.assertFalse(
+            ExoCodecCapabilityHelper.isUnsupportedTenBitAvcProfile("video/hevc", "hvc1.2.4.L150", 10)
+        )
+
+        assertEquals(
+            listOf("c2.android.avc.decoder"),
+            ExoCodecCapabilityHelper.filterDecoderNames(
+                listOf("OMX.MTK.VIDEO.DECODER.AVC", "c2.android.avc.decoder"),
+                setOf("omx.mtk.video.decoder.avc")
+            )
+        )
+        assertEquals(
+            listOf("OMX.MTK.VIDEO.DECODER.AVC"),
+            ExoCodecCapabilityHelper.filterDecoderNames(
+                listOf("OMX.MTK.VIDEO.DECODER.AVC"),
+                setOf("omx.mtk.video.decoder.avc")
+            )
+        )
+
+        org.junit.Assert.assertTrue(
+            ExoCodecCapabilityHelper.shouldFallbackOnSevereFrameDrops(
+                isHardwareDecoder = true,
+                formatSupportedByCodec = false,
+                renderedFrames = 10L,
+                droppedFrames = 50L
+            )
+        )
+        org.junit.Assert.assertFalse(
+            ExoCodecCapabilityHelper.shouldFallbackOnSevereFrameDrops(
+                isHardwareDecoder = true,
+                formatSupportedByCodec = true,
+                renderedFrames = 10L,
+                droppedFrames = 50L
+            )
+        )
+        org.junit.Assert.assertFalse(
+            ExoCodecCapabilityHelper.shouldFallbackOnSevereFrameDrops(
+                isHardwareDecoder = false,
+                formatSupportedByCodec = false,
+                renderedFrames = 10L,
+                droppedFrames = 50L
+            )
+        )
+        org.junit.Assert.assertFalse(
+            ExoCodecCapabilityHelper.shouldFallbackOnSevereFrameDrops(
+                isHardwareDecoder = true,
+                formatSupportedByCodec = false,
+                renderedFrames = 40L,
+                droppedFrames = 50L
+            )
+        )
+    }
+
+    @Test
+    fun exoDebugInfoFormatterFormatsStatesCodecsFpsAndDiagnostics() {
+        assertEquals("PREP", ExoDebugInfoFormatter.formatStateLabel(Player.STATE_BUFFERING, true, true, false))
+        assertEquals("BUF", ExoDebugInfoFormatter.formatStateLabel(Player.STATE_BUFFERING, false, false, false))
+        assertEquals("PLAY", ExoDebugInfoFormatter.formatStateLabel(Player.STATE_READY, false, true, false))
+        assertEquals("PAUSE", ExoDebugInfoFormatter.formatStateLabel(Player.STATE_READY, false, false, false))
+        assertEquals("ERR", ExoDebugInfoFormatter.formatStateLabel(Player.STATE_IDLE, false, false, true))
+        assertEquals("END", ExoDebugInfoFormatter.formatStateLabel(Player.STATE_ENDED, false, false, false))
+
+        val formatted = ExoDebugInfoFormatter.format(
+            codecLabel = "AVC",
+            videoDecoderName = "OMX.MTK.VIDEO.DECODER.AVC",
+            videoWidth = 1920,
+            videoHeight = 1080,
+            droppedFrames = 3L,
+            audioDecoderName = "c2.android.aac.decoder",
+            bufferAheadMs = 12_300L,
+            assWidth = 3840,
+            assHeight = 2160,
+            fontCount = 4,
+            playbackStateLabel = "PLAY",
+            rawVideoCodecs = "avc1.640033",
+            videoFrameRate = 23.976f,
+            diagnosticNote = "硬解超时->已切软解"
+        )
+        assertEquals(
+            "EXO [PLAY] | V:AVC(avc1.640033) [MTK.VIDEO.DECODER.AVC HW] 1920x1080@24 drop:3 | A:[android.aac.decoder] | Buf:12.3s | ASS:3840x2160 f:4\n诊断: 硬解超时->已切软解",
+            formatted
+        )
+    }
+
+    @Test
+    fun eofAttachmentsSeekPlannerRecoversOnUnexpectedLevel1Element() {
+        val planner = EofAttachmentsSeekPlanner()
+        val pos = androidx.media3.extractor.PositionHolder()
+        val fileLen = 1_000_000L
+
+        planner.onSeekEntry(EofAttachmentsSeekPlanner.ID_ATTACHMENTS, 900_000L, 48L)
+        pos.position = 4_096L
+        assertEquals(
+            androidx.media3.extractor.Extractor.RESULT_SEEK,
+            planner.maybeIntercept(fileLen, 850_000L, androidx.media3.extractor.Extractor.RESULT_SEEK, pos, true, false, true)
+        )
+        assertEquals(900_000L, pos.position)
+        org.junit.Assert.assertTrue(planner.seekingToAttachments)
+
+        // Simulating overwritten offset hitting Cluster/Tags/Chapters/Cues unexpectedly.
+        org.junit.Assert.assertTrue(planner.onUnexpectedLevel1Element())
+        org.junit.Assert.assertFalse(planner.seekingToAttachments)
+        org.junit.Assert.assertFalse(planner.seekingToSecondarySeekHead)
+        assertEquals(
+            androidx.media3.extractor.Extractor.RESULT_SEEK,
+            planner.maybeIntercept(fileLen, 900_064L, androidx.media3.extractor.Extractor.RESULT_CONTINUE, pos, true, false, true)
+        )
+        assertEquals(4_096L, pos.position)
+        org.junit.Assert.assertFalse(planner.onUnexpectedLevel1Element())
+    }
 }

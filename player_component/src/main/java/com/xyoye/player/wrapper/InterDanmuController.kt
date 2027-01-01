@@ -139,5 +139,10 @@ interface InterDanmuController : InterVideoTrack {
      */
     fun setLanguage(language: DanmakuLanguage)
 
+    /**
+     * 刷新弹幕调试面板开关
+     */
+    fun updateDanmuDebug()
+
     fun danmuRelease()
 }

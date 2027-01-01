@@ -122,6 +122,10 @@ class DanmuController(context: Context) : InterDanmuController {
         danmuView.setLanguage(language)
     }
 
+    override fun updateDanmuDebug() {
+        danmuView.updateDanmuDebug()
+    }
+
     override fun danmuRelease() {
         danmuView.release()
     }

@@ -367,6 +367,17 @@ internal class EofAttachmentsSeekPlanner {
         return true
     }
 
+    fun onUnexpectedLevel1Element(): Boolean {
+        if (!seekingToAttachments && !seekingToSecondarySeekHead) {
+            return false
+        }
+        seekingToAttachments = false
+        seekingToSecondarySeekHead = false
+        pendingSeekPosition = returnPosition
+        returnPosition = POSITION_UNSET
+        return true
+    }
+
     fun onResetSeek() {
         seekingToSecondarySeekHead = false
         seekingToAttachments = false
@@ -544,6 +555,13 @@ internal class NonBlockingAssMatroskaExtractor(
             ID_ATTACHMENTS, ID_ATTACHED_FILE -> EbmlProcessor.ELEMENT_TYPE_MASTER
             ID_FILE_NAME, ID_FILE_MIME_TYPE -> EbmlProcessor.ELEMENT_TYPE_STRING
             ID_FILE_DATA -> EbmlProcessor.ELEMENT_TYPE_BINARY
+            ID_CHAPTERS, ID_TAGS -> {
+                if (seekPlanner.seekingToAttachments || seekPlanner.seekingToSecondarySeekHead) {
+                    EbmlProcessor.ELEMENT_TYPE_MASTER
+                } else {
+                    super.getElementType(id)
+                }
+            }
             else -> super.getElementType(id)
         }
     }
@@ -589,6 +607,10 @@ internal class NonBlockingAssMatroskaExtractor(
             ID_ATTACHED_FILE -> clearAttachment()
 
             ID_CLUSTER -> {
+                if (seekPlanner.onUnexpectedLevel1Element()) {
+                    runCatching { haveOutputSampleField?.setBoolean(this, true) }
+                    return
+                }
                 super.startMasterElement(id, contentPosition, contentSize)
                 if (!seekPlanner.seenAttachments &&
                     !seekPlanner.attemptedMetadataSeek &&
@@ -601,6 +623,14 @@ internal class NonBlockingAssMatroskaExtractor(
                         runCatching { haveOutputSampleField?.setBoolean(this, true) }
                     }
                 }
+            }
+
+            ID_CUES, ID_CHAPTERS, ID_TAGS -> {
+                if (seekPlanner.onUnexpectedLevel1Element()) {
+                    runCatching { haveOutputSampleField?.setBoolean(this, true) }
+                    return
+                }
+                super.startMasterElement(id, contentPosition, contentSize)
             }
 
             else -> super.startMasterElement(id, contentPosition, contentSize)
@@ -774,6 +804,9 @@ internal class NonBlockingAssMatroskaExtractor(
         private const val ID_SEEK_HEAD = EofAttachmentsSeekPlanner.ID_SEEK_HEAD
         private const val ID_SEEK = 0x4DBB
         private const val ID_CLUSTER = 0x1F43B675
+        private const val ID_CUES = 0x1C53BB6B
+        private const val ID_CHAPTERS = 0x1043A770
+        private const val ID_TAGS = 0x1254C367
         private const val ID_VIDEO = 0xE0
         private const val ID_ATTACHMENTS = EofAttachmentsSeekPlanner.ID_ATTACHMENTS
         private const val ID_ATTACHED_FILE = 0x61A7
