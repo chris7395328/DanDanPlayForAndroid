@@ -601,4 +601,166 @@ class ExoPlaybackStateMapperTest {
         assertEquals(4_096L, pos.position)
         org.junit.Assert.assertFalse(planner.onUnexpectedLevel1Element())
     }
+
+    @Test
+    fun exoStartupDiagnosticsTracksLiveHttpRange200AndStartupBreakdown() {
+        var nowMs = 1_000L
+        val diagnostics = ExoStartupDiagnostics(clockMs = { nowMs })
+
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val unsafe = unsafeClass.getDeclaredField("theUnsafe").apply {
+            isAccessible = true
+        }.get(null)
+        val allocateInstance = unsafeClass.getMethod("allocateInstance", Class::class.java)
+        val objectFieldOffset = unsafeClass.getMethod("objectFieldOffset", java.lang.reflect.Field::class.java)
+        val putLong = unsafeClass.getMethod(
+            "putLong",
+            Any::class.java,
+            Long::class.javaPrimitiveType,
+            Long::class.javaPrimitiveType
+        )
+        val dataSpecClass = androidx.media3.datasource.DataSpec::class.java
+        val positionFieldOffset = objectFieldOffset.invoke(
+            unsafe,
+            dataSpecClass.getDeclaredField("position")
+        ) as Long
+        fun makeDataSpec(position: Long): androidx.media3.datasource.DataSpec {
+            val spec = allocateInstance.invoke(unsafe, dataSpecClass) as androidx.media3.datasource.DataSpec
+            putLong.invoke(unsafe, spec, positionFieldOffset, position)
+            return spec
+        }
+
+        val fakeHttp200Source = java.lang.reflect.Proxy.newProxyInstance(
+            androidx.media3.datasource.HttpDataSource::class.java.classLoader,
+            arrayOf(androidx.media3.datasource.HttpDataSource::class.java)
+        ) { _, method, _ ->
+            when (method.name) {
+                "getResponseCode" -> 200
+                "getResponseHeaders" -> mapOf("Accept-Ranges" to listOf("bytes"))
+                else -> null
+            }
+        } as androidx.media3.datasource.HttpDataSource
+
+        diagnostics.onPrepareStart(externalSubCount = 0)
+        org.junit.Assert.assertTrue(diagnostics.shouldAllowEofAttachmentSeek())
+
+        val spec = makeDataSpec(position = 500L * 1024L)
+        diagnostics.onTransferInitializing(fakeHttp200Source, spec, isNetwork = true)
+        nowMs = 2_500L
+        val waitingLine = diagnostics.formatLiveOrStartupDiagnostic(
+            isPreparing = true,
+            playbackState = Player.STATE_BUFFERING
+        )
+        org.junit.Assert.assertNotNull(waitingLine)
+        org.junit.Assert.assertTrue(waitingLine!!.contains("等待HTTP 1.5s"))
+
+        diagnostics.onTransferStart(fakeHttp200Source, spec, isNetwork = true)
+        org.junit.Assert.assertFalse(diagnostics.shouldAllowEofAttachmentSeek())
+        diagnostics.onBytesTransferred(fakeHttp200Source, spec, isNetwork = true, bytesTransferred = 128 * 1024)
+        diagnostics.onLoadError(java.io.IOException("timeout"))
+
+        val range200Line = diagnostics.formatLiveOrStartupDiagnostic(
+            isPreparing = true,
+            playbackState = Player.STATE_BUFFERING
+        )
+        org.junit.Assert.assertNotNull(range200Line)
+        org.junit.Assert.assertTrue(range200Line!!.contains("HTTP200忽略Range"))
+        org.junit.Assert.assertTrue(range200Line.contains("错:1"))
+
+        diagnostics.onTransferEnd(fakeHttp200Source, spec, isNetwork = true)
+        nowMs = 3_000L
+        diagnostics.onTracksReady("srt(1/2)", seekable = true)
+        nowMs = 6_500L
+        diagnostics.onStateReady()
+        nowMs = 7_000L
+        diagnostics.onFirstFrameRendered()
+
+        val persisted = diagnostics.formatLiveOrStartupDiagnostic(
+            isPreparing = false,
+            playbackState = Player.STATE_READY
+        )
+        org.junit.Assert.assertNotNull(persisted)
+        org.junit.Assert.assertTrue(persisted!!.contains("起播6.0s(解析:2.0s 缓冲:3.5s 首帧:0.5s)"))
+        org.junit.Assert.assertTrue(persisted.contains("HTTP200跳:"))
+
+        // Fast, clean startup should not persist a diagnostic line after playback begins.
+        nowMs = 10_000L
+        diagnostics.onPrepareStart(externalSubCount = 0)
+        nowMs = 10_400L
+        diagnostics.onTracksReady("none(0)", seekable = true)
+        nowMs = 10_900L
+        diagnostics.onStateReady()
+        nowMs = 11_100L
+        diagnostics.onFirstFrameRendered()
+        assertNull(
+            diagnostics.formatLiveOrStartupDiagnostic(
+                isPreparing = false,
+                playbackState = Player.STATE_READY
+            )
+        )
+    }
+
+    @Test
+    fun exoDebugInfoFormatterShowsSubtitleSummaryWhenAssInactive() {
+        val subInactive = ExoDebugInfoFormatter.format(
+            codecLabel = "AVC",
+            videoDecoderName = "MS.AVC.Decoder",
+            videoWidth = 1920,
+            videoHeight = 1080,
+            droppedFrames = 0L,
+            audioDecoderName = "google.aac.decoder",
+            bufferAheadMs = 5_000L,
+            assWidth = 0,
+            assHeight = 0,
+            fontCount = 0,
+            playbackStateLabel = "PLAY",
+            subtitleTrackSummary = "srt(1/2)"
+        )
+        org.junit.Assert.assertTrue(subInactive.contains("Sub:srt(1/2) f:0"))
+
+        val assActive = ExoDebugInfoFormatter.format(
+            codecLabel = "AVC",
+            videoDecoderName = "MS.AVC.Decoder",
+            videoWidth = 1920,
+            videoHeight = 1080,
+            droppedFrames = 0L,
+            audioDecoderName = "google.aac.decoder",
+            bufferAheadMs = 5_000L,
+            assWidth = 1920,
+            assHeight = 1080,
+            fontCount = 3,
+            playbackStateLabel = "PLAY",
+            subtitleTrackSummary = "ssa(1/1)"
+        )
+        org.junit.Assert.assertTrue(assActive.contains("ASS:1920x1080 f:3"))
+    }
+
+    @Test
+    fun nonBlockingAssMatroskaExtractorReflectionTargetsExist() {
+        org.junit.Assert.assertNotNull(NonBlockingAssMatroskaExtractor.readerField)
+        org.junit.Assert.assertNotNull(NonBlockingAssMatroskaExtractor.ebmlMasterStackField)
+    }
+
+    @Test
+    fun eofAttachmentsSeekPlannerSkipsSeekWhenInterceptDisabled() {
+        val planner = EofAttachmentsSeekPlanner()
+        val pos = androidx.media3.extractor.PositionHolder()
+        planner.onSeekEntry(EofAttachmentsSeekPlanner.ID_ATTACHMENTS, 900_000L, 48L)
+        pos.position = 4_096L
+        assertEquals(
+            androidx.media3.extractor.Extractor.RESULT_CONTINUE,
+            planner.maybeIntercept(
+                inputLength = 1_000_000L,
+                currentPosition = 2_048L,
+                result = androidx.media3.extractor.Extractor.RESULT_CONTINUE,
+                seekPosition = pos,
+                sentSeekMap = true,
+                clusterStartedWithoutCues = true,
+                canIntercept = false
+            )
+        )
+        assertEquals(4_096L, pos.position)
+        org.junit.Assert.assertFalse(planner.attemptedMetadataSeek)
+        org.junit.Assert.assertFalse(planner.seekingToAttachments)
+    }
 }

@@ -10,6 +10,7 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
@@ -57,7 +58,8 @@ object ExoMediaSourceHelper {
         isCache: Boolean = false,
         extractorsFactory: ExtractorsFactory? = null,
         subtitleParserFactory: SubtitleParser.Factory? = null,
-        subtitleConfigurations: List<MediaItem.SubtitleConfiguration> = emptyList()
+        subtitleConfigurations: List<MediaItem.SubtitleConfiguration> = emptyList(),
+        transferListener: TransferListener? = null
     ): MediaSource {
         val contentUri = Uri.parse(uri)
         val mediaItemBuilder = MediaItem.Builder().setUri(contentUri)
@@ -82,7 +84,7 @@ object ExoMediaSourceHelper {
         }
 
         // Build a fresh HttpDataSource.Factory per source so headers from one stream never leak into the next.
-        val httpDataSourceFactory = createHttpDataSourceFactory(headers)
+        val httpDataSourceFactory = createHttpDataSourceFactory(headers, transferListener)
         val dataSourceFactory = if (isCache) {
             getCacheDataSourceFactory(httpDataSourceFactory)
         } else {
@@ -99,12 +101,18 @@ object ExoMediaSourceHelper {
         return mediaSourceFactory.createMediaSource(mediaItem)
     }
 
-    private fun createHttpDataSourceFactory(headers: Map<String, String>?): DefaultHttpDataSource.Factory {
+    private fun createHttpDataSourceFactory(
+        headers: Map<String, String>?,
+        transferListener: TransferListener?
+    ): DefaultHttpDataSource.Factory {
         val factory = DefaultHttpDataSource.Factory()
             .setUserAgent(mUserAgent)
             .setConnectTimeoutMs(ExoPlaybackConfig.HTTP_CONNECT_TIMEOUT_MS)
             .setReadTimeoutMs(ExoPlaybackConfig.HTTP_READ_TIMEOUT_MS)
             .setAllowCrossProtocolRedirects(true)
+        transferListener?.let {
+            factory.setTransferListener(it)
+        }
         if (!headers.isNullOrEmpty()) {
             headers.entries.find { it.key.equals("User-Agent", ignoreCase = true) }?.let {
                 factory.setUserAgent(it.value)

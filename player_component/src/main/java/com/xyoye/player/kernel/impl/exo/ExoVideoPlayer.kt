@@ -56,6 +56,7 @@ import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory
 import io.github.peerless2012.ass.media.type.AssRenderType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicInteger
@@ -160,7 +161,8 @@ internal object ExoDebugInfoFormatter {
         playbackStateLabel: String? = null,
         rawVideoCodecs: String? = null,
         videoFrameRate: Float = Format.NO_VALUE.toFloat(),
-        diagnosticNote: String? = null
+        diagnosticNote: String? = null,
+        subtitleTrackSummary: String? = null
     ): String {
         val hwSw = if (videoDecoderName.isNullOrBlank()) {
             "?"
@@ -179,8 +181,13 @@ internal object ExoDebugInfoFormatter {
         val shortVideo = shortDecoderName(videoDecoderName)
         val shortAudio = shortDecoderName(audioDecoderName)
         val bufSec = String.format(Locale.US, "%.1f", bufferAheadMs.coerceAtLeast(0L) / 1000.0)
+        val subtitlePart = if (assWidth > 0 || assHeight > 0 || subtitleTrackSummary.isNullOrBlank()) {
+            "ASS:${assWidth}x$assHeight f:$fontCount"
+        } else {
+            "Sub:$subtitleTrackSummary f:$fontCount"
+        }
         val line1 = "$header | V:$codecPart [$shortVideo $hwSw] ${videoWidth}x$videoHeight$fpsPart drop:$droppedFrames | " +
-            "A:[$shortAudio] | Buf:${bufSec}s | ASS:${assWidth}x$assHeight f:$fontCount"
+            "A:[$shortAudio] | Buf:${bufSec}s | $subtitlePart"
         return if (diagnosticNote.isNullOrBlank()) line1 else "$line1\n诊断: $diagnosticNote"
     }
 }
@@ -227,6 +234,7 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val startupDiagnostics = ExoStartupDiagnostics()
     private val loadedFontCount = AtomicInteger(0)
     private val totalDroppedFrames = AtomicLong(0L)
     private val excludedVideoDecoders = CopyOnWriteArraySet<String>()
@@ -271,7 +279,10 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
             onFontLoaded = {
                 loadedFontCount.incrementAndGet()
                 mAssOverlayView?.notifyFontsChanged()
-            }
+            },
+            allowEofAttachmentSeekProvider = { startupDiagnostics.shouldAllowEofAttachmentSeek() },
+            onEofMetadataSeek = { startupDiagnostics.onEofMetadataSeek() },
+            onAttachmentSkipped = { startupDiagnostics.onAttachmentSkipped(it) }
         )
 
     @Volatile
@@ -407,7 +418,7 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
     override fun initPlayer() {
         // 番剧，字幕优先使用中文，音频优先使用日语
         mTrackSelector.parameters = mTrackSelector.buildUponParameters()
-            .setPreferredTextLanguages("zh", "zho", "chi")
+            .setPreferredTextLanguages("zh", "zho", "chi", "zh-Hans", "zh-Hant", "zh-CN", "zh-TW", "chs", "cht")
             .setPreferredAudioLanguages("ja", "jpn", "jap")
             .build()
 
@@ -471,7 +482,8 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
             isCache = false,
             extractorsFactory = assExtractorsFactory,
             subtitleParserFactory = assSubtitleParserFactory,
-            subtitleConfigurations = mExternalSubtitles.map { it.config }
+            subtitleConfigurations = mExternalSubtitles.map { it.config },
+            transferListener = startupDiagnostics
         )
     }
 
@@ -494,6 +506,7 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
         mIsPreparing = true
         hasRenderedFirstFrame = false
         cancelFirstFrameWatchdog()
+        startupDiagnostics.onPrepareStart(mExternalSubtitles.size)
         mMediaSource.addEventListener(mainHandler, mMediaSourceEventListener)
         exoplayer.setMediaSource(mMediaSource)
         exoplayer.prepare()
@@ -548,6 +561,7 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
 
     private fun resetDiagnosticAndFallbackState() {
         cancelFirstFrameWatchdog()
+        startupDiagnostics.reset()
         loadedFontCount.set(0)
         totalDroppedFrames.set(0L)
         excludedVideoDecoders.clear()
@@ -646,12 +660,16 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
             isPlaying = exoplayer.isPlaying,
             hasError = lastErrorSummary != null || exoplayer.playerError != null
         )
-        val note = when {
-            !lastErrorSummary.isNullOrBlank() && !videoDiagnosticNote.isNullOrBlank() ->
-                "$videoDiagnosticNote | $lastErrorSummary"
-            !lastErrorSummary.isNullOrBlank() -> lastErrorSummary
-            else -> videoDiagnosticNote
-        }
+        val startupNote = startupDiagnostics.formatLiveOrStartupDiagnostic(
+            isPreparing = mIsPreparing,
+            playbackState = exoplayer.playbackState
+        )
+        val noteParts = listOfNotNull(
+            videoDiagnosticNote?.takeIf { it.isNotBlank() },
+            lastErrorSummary?.takeIf { it.isNotBlank() },
+            startupNote?.takeIf { it.isNotBlank() }
+        ).distinct()
+        val note = noteParts.joinToString("\n").ifBlank { null }
         return ExoDebugInfoFormatter.format(
             codecLabel = videoCodecLabel,
             videoDecoderName = videoDecoderName,
@@ -666,7 +684,8 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
             playbackStateLabel = stateLabel,
             rawVideoCodecs = rawVideoCodecs,
             videoFrameRate = videoFrameRate,
-            diagnosticNote = note
+            diagnosticNote = note,
+            subtitleTrackSummary = startupDiagnostics.getSubtitleTrackSummary()
         )
     }
 
@@ -703,6 +722,7 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
             val savedPosition = exoplayer.currentPosition.coerceAtLeast(0L)
             val wasPlayWhenReady = exoplayer.playWhenReady
             assDialogueDispatcher.invalidatePending()
+            startupDiagnostics.onPrepareStart(mExternalSubtitles.size)
             mMediaSource.addEventListener(Handler(Looper.getMainLooper()), mMediaSourceEventListener)
             exoplayer.setMediaSource(mMediaSource, if (savedPosition > 0L) savedPosition else C.TIME_UNSET)
             exoplayer.prepare()
@@ -795,6 +815,7 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
         if (firstFrameReadyElapsedMs == 0L) {
             firstFrameReadyElapsedMs = SystemClock.elapsedRealtime()
         }
+        startupDiagnostics.onFirstFrameRendered()
         cancelFirstFrameWatchdog()
         if (mIsPreparing) {
             finishPreparingAndDispatch()
@@ -804,6 +825,12 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
+        if (events.contains(Player.EVENT_TIMELINE_CHANGED)) {
+            startupDiagnostics.onSeekableUpdated(player.isCurrentMediaItemSeekable)
+        }
+        if (player.playbackState == Player.STATE_READY) {
+            startupDiagnostics.onStateReady()
+        }
         if (mIsPreparing) {
             if (player.playbackState == Player.STATE_ENDED) {
                 cancelFirstFrameWatchdog()
@@ -847,6 +874,11 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
 
     override fun onTracksChanged(tracks: Tracks) {
         subtitleType = SubtitleType.UN_KNOW
+
+        startupDiagnostics.onTracksReady(
+            subtitleSummary = ExoStartupDiagnostics.summarizeTextTracks(tracks),
+            seekable = if (this::exoplayer.isInitialized) exoplayer.isCurrentMediaItemSeekable else null
+        )
 
         // Capture selected video track format early so debug HUD and Hi10P checks work before first frame.
         findSelectedVideoFormat(tracks)?.let { fmt ->
@@ -1053,6 +1085,7 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
         mIsPreparing = true
 
         exoplayer.stop()
+        startupDiagnostics.onPrepareStart(mExternalSubtitles.size)
         exoplayer.setMediaSource(mMediaSource, if (savedPosition > 0L) savedPosition else C.TIME_UNSET)
         exoplayer.prepare()
         if (this::mSpeedPlaybackParameters.isInitialized) {
@@ -1161,6 +1194,23 @@ class ExoVideoPlayer(private val mContext: Context) : AbstractVideoPlayer(), Pla
                 retryCount: Int
             ) {
                 super.onLoadStarted(windowIndex, mediaPeriodId, loadEventInfo, mediaLoadData, retryCount)
+                if (retryCount > 0) {
+                    startupDiagnostics.onLoadStartedRetry(retryCount)
+                }
+            }
+
+            override fun onLoadError(
+                windowIndex: Int,
+                mediaPeriodId: MediaSource.MediaPeriodId?,
+                loadEventInfo: LoadEventInfo,
+                mediaLoadData: MediaLoadData,
+                error: IOException,
+                wasCanceled: Boolean
+            ) {
+                super.onLoadError(windowIndex, mediaPeriodId, loadEventInfo, mediaLoadData, error, wasCanceled)
+                if (!wasCanceled) {
+                    startupDiagnostics.onLoadError(error)
+                }
             }
         }
         exoplayer.addListener(this)

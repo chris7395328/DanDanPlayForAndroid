@@ -359,7 +359,7 @@ private fun updatePlayer(source: BaseVideoSource) {
             && popupManager.isShowing().not()
         ) {
             danmuViewModel.matchDanmu(source) {
-                val started = withTimeoutOrNull(4_000L) {
+                val started = withTimeoutOrNull(15_000L) {
                     while (!withContext(Dispatchers.Main) { danDanPlayer.isPlaying() }) {
                         delay(200L)
                     }

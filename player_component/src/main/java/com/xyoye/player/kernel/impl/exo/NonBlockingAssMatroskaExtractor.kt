@@ -393,7 +393,8 @@ internal class EofAttachmentsSeekPlanner {
         sentSeekMap: Boolean,
         clusterStartedWithoutCues: Boolean,
         canIntercept: Boolean,
-        onEofDuringAttachments: (() -> Unit)? = null
+        onEofDuringAttachments: (() -> Unit)? = null,
+        onEofSeekStarted: (() -> Unit)? = null
     ): Int {
         if (pendingSeekPosition != POSITION_UNSET) {
             val target = pendingSeekPosition
@@ -436,11 +437,13 @@ internal class EofAttachmentsSeekPlanner {
                     returnPosition = returnTarget
                     seekingToAttachments = true
                     seekPosition.position = attachmentsPosition
+                    onEofSeekStarted?.invoke()
                     return Extractor.RESULT_SEEK
                 } else if (isValidForwardTarget(secondarySeekHeadPosition, returnTarget, inputLength)) {
                     returnPosition = returnTarget
                     seekingToSecondarySeekHead = true
                     seekPosition.position = secondarySeekHeadPosition
+                    onEofSeekStarted?.invoke()
                     return Extractor.RESULT_SEEK
                 }
             }
@@ -462,7 +465,10 @@ internal fun ExtractorsFactory.withNonBlockingAssMkvSupport(
     dialogueDispatcher: AssDialogueDispatcher,
     maxSingleFontBytes: Int,
     maxTotalFontBytes: Long,
-    onFontLoaded: ((String) -> Unit)? = null
+    onFontLoaded: ((String) -> Unit)? = null,
+    allowEofAttachmentSeekProvider: () -> Boolean = { true },
+    onEofMetadataSeek: (() -> Unit)? = null,
+    onAttachmentSkipped: ((Long) -> Unit)? = null
 ): ExtractorsFactory {
     return ExtractorsFactory {
         val extractors = this@withNonBlockingAssMkvSupport.createExtractors()
@@ -473,7 +479,10 @@ internal fun ExtractorsFactory.withNonBlockingAssMkvSupport(
                     assHandler = assHandler,
                     dialogueDispatcher = dialogueDispatcher,
                     fontBudget = AssFontBudget(maxSingleFontBytes, maxTotalFontBytes),
-                    onFontLoaded = onFontLoaded
+                    onFontLoaded = onFontLoaded,
+                    allowEofAttachmentSeekProvider = allowEofAttachmentSeekProvider,
+                    onEofMetadataSeek = onEofMetadataSeek,
+                    onAttachmentSkipped = onAttachmentSkipped
                 )
                 extractors[i] = AttachmentsSeekingExtractor(delegate)
             }
@@ -528,7 +537,10 @@ internal class NonBlockingAssMatroskaExtractor(
     private val dialogueDispatcher: AssDialogueDispatcher,
     private val fontBudget: AssFontBudget,
     flags: Int = 0,
-    private val onFontLoaded: ((String) -> Unit)? = null
+    private val onFontLoaded: ((String) -> Unit)? = null,
+    private val allowEofAttachmentSeekProvider: () -> Boolean = { true },
+    private val onEofMetadataSeek: (() -> Unit)? = null,
+    private val onAttachmentSkipped: ((Long) -> Unit)? = null
 ) : MatroskaExtractor(subtitleParserFactory, flags) {
 
     private var currentAttachmentName: String? = null
@@ -539,6 +551,11 @@ internal class NonBlockingAssMatroskaExtractor(
     private var currentSeekHeadContentPos = 0L
     private var lastInputLength = C.LENGTH_UNSET.toLong()
     private var clusterStartedWithoutCues = false
+    private var hasAssTrack = false
+
+    fun markHasAssTrack() {
+        hasAssTrack = true
+    }
 
     private val subtitleSample: ParsableByteArray? = subtitleSampleField?.let {
         runCatching { it.get(this) as? ParsableByteArray }.getOrNull()
@@ -608,6 +625,7 @@ internal class NonBlockingAssMatroskaExtractor(
 
             ID_CLUSTER -> {
                 if (seekPlanner.onUnexpectedLevel1Element()) {
+                    popTopMasterElementOnAbort()
                     runCatching { haveOutputSampleField?.setBoolean(this, true) }
                     return
                 }
@@ -627,6 +645,7 @@ internal class NonBlockingAssMatroskaExtractor(
 
             ID_CUES, ID_CHAPTERS, ID_TAGS -> {
                 if (seekPlanner.onUnexpectedLevel1Element()) {
+                    popTopMasterElementOnAbort()
                     runCatching { haveOutputSampleField?.setBoolean(this, true) }
                     return
                 }
@@ -683,6 +702,12 @@ internal class NonBlockingAssMatroskaExtractor(
         when (id) {
             ID_FILE_NAME -> currentAttachmentName = value
             ID_FILE_MIME_TYPE -> currentAttachmentMime = value
+            ID_CODEC_ID -> {
+                if (value == "S_TEXT/ASS" || value == "S_TEXT/SSA") {
+                    hasAssTrack = true
+                }
+                super.stringElement(id, value)
+            }
             else -> super.stringElement(id, value)
         }
     }
@@ -697,6 +722,7 @@ internal class NonBlockingAssMatroskaExtractor(
             val mime = currentAttachmentMime
             if (AssFontAttachmentMatcher.isDefinitelyNonFontMime(mime)) {
                 input.skipFully(contentSize)
+                onAttachmentSkipped?.invoke(contentSize.toLong())
                 return
             }
             if (name != null && mime != null) {
@@ -707,6 +733,7 @@ internal class NonBlockingAssMatroskaExtractor(
                         addLoadedFont(name, bytes)
                     } else {
                         input.skipFully(contentSize)
+                        onAttachmentSkipped?.invoke(contentSize.toLong())
                     }
                 } else if (fontBudget.canFitSingle(contentSize)) {
                     val prefixLen = minOf(contentSize, 4)
@@ -722,10 +749,13 @@ internal class NonBlockingAssMatroskaExtractor(
                         }
                         addLoadedFont(name, bytes)
                     } else if (contentSize > prefixLen) {
-                        input.skipFully(contentSize - prefixLen)
+                        val skipLen = contentSize - prefixLen
+                        input.skipFully(skipLen)
+                        onAttachmentSkipped?.invoke(skipLen.toLong())
                     }
                 } else {
                     input.skipFully(contentSize)
+                    onAttachmentSkipped?.invoke(contentSize.toLong())
                 }
             } else if (fontBudget.canFitSingle(contentSize)) {
                 val bytes = ByteArray(contentSize)
@@ -733,6 +763,7 @@ internal class NonBlockingAssMatroskaExtractor(
                 pendingAttachmentData = bytes
             } else {
                 input.skipFully(contentSize)
+                onAttachmentSkipped?.invoke(contentSize.toLong())
             }
             return
         }
@@ -764,7 +795,8 @@ internal class NonBlockingAssMatroskaExtractor(
             sentSeekMap = sentSeekMap,
             clusterStartedWithoutCues = triggeredWithoutCues,
             canIntercept = canInterceptEofAttachments(),
-            onEofDuringAttachments = { flushPendingAttachment() }
+            onEofDuringAttachments = { flushPendingAttachment() },
+            onEofSeekStarted = onEofMetadataSeek
         )
     }
 
@@ -786,8 +818,23 @@ internal class NonBlockingAssMatroskaExtractor(
         onFontLoaded?.invoke(name)
     }
 
+    private fun popTopMasterElementOnAbort() {
+        val rf = readerField ?: return
+        val sf = ebmlMasterStackField ?: return
+        runCatching {
+            val reader = rf.get(this) ?: return
+            val stack = sf.get(reader) as? java.util.ArrayDeque<*> ?: return
+            // Preserve the outer Segment master element while discarding the aborted level-1 element.
+            if (stack.size > 1) {
+                stack.pop()
+            }
+        }
+    }
+
     private fun canInterceptEofAttachments(): Boolean {
-        return seekEntryIdField != null &&
+        return hasAssTrack &&
+            allowEofAttachmentSeekProvider() &&
+            seekEntryIdField != null &&
             seekEntryPositionField != null &&
             sentSeekMapField != null &&
             haveOutputSampleField != null
@@ -801,6 +848,7 @@ internal class NonBlockingAssMatroskaExtractor(
 
     companion object {
         private const val ID_EBML = 0x1A45DFA3
+        private const val ID_CODEC_ID = 0x86
         private const val ID_SEEK_HEAD = EofAttachmentsSeekPlanner.ID_SEEK_HEAD
         private const val ID_SEEK = 0x4DBB
         private const val ID_CLUSTER = 0x1F43B675
@@ -849,6 +897,19 @@ internal class NonBlockingAssMatroskaExtractor(
                 isAccessible = true
             }
         }.getOrNull()
+
+        internal val readerField: Field? = runCatching {
+            MatroskaExtractor::class.java.getDeclaredField("reader").apply {
+                isAccessible = true
+            }
+        }.getOrNull()
+
+        internal val ebmlMasterStackField: Field? = runCatching {
+            Class.forName("androidx.media3.extractor.mkv.DefaultEbmlReader")
+                .getDeclaredField("masterElementsStack").apply {
+                    isAccessible = true
+                }
+        }.getOrNull()
     }
 }
 
@@ -891,6 +952,7 @@ private class NonBlockingAssTrackOutput(
         if (format.sampleMimeType == MimeTypes.TEXT_SSA || format.codecs == MimeTypes.TEXT_SSA) {
             isAss = true
             trackId = format.id
+            extractor.markHasAssTrack()
         } else {
             isAss = false
             trackId = null
